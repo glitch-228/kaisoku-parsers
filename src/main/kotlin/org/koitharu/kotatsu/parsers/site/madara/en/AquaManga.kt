@@ -107,7 +107,9 @@ internal class AquaManga(context: MangaLoaderContext) :
 
         val title = doc.selectFirstOrThrow(".aqua-series-info__title").text()
         val thumbnail = doc.selectFirstOrThrow(".aqua-series-cover__img").requireSrc()
+        // The synopsis opens with a "Read <title>" SEO heading
         val description = doc.selectFirst(".aqua-series-synopsis")?.html().orEmpty()
+            .replace(READ_HEADING, "").trim()
         val status = doc.selectFirst(".aqua-series-meta__status")?.text()
         val genres = doc.select(".aqua-series-genre-pill").map { it.text() }.toSet()
         val authors = doc.select(".aqua-series-info__creator-value a").mapToSet { it.ownText() }
@@ -192,5 +194,9 @@ internal class AquaManga(context: MangaLoaderContext) :
         }
 
         return 0L
+    }
+
+    private companion object {
+        private val READ_HEADING = Regex("""^\s*<h2[^>]*>\s*Read\b.*?</h2>""", RegexOption.DOT_MATCHES_ALL)
     }
 }

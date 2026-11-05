@@ -360,7 +360,7 @@ internal class SourceContinuationContractsTest {
         parser.getListPage(1, SortOrder.UPDATED, MangaListFilter())
         fun body() = org.json.JSONObject(okio.Buffer().also { context.requests.last().body!!.writeTo(it) }.readUtf8())
         assertFalse(body().has("content_lang"))
-        assertEquals("kagane.si", context.requests.last().url.host)
+        assertEquals("kagane.moe", context.requests.last().url.host)
         parser.getListPage(1, SortOrder.UPDATED, MangaListFilter(locale = java.util.Locale("pt", "BR")))
         assertEquals("pt-BR", body().getJSONArray("content_lang").getString(0))
         assertEquals(1, body().getJSONArray("content_lang").length())

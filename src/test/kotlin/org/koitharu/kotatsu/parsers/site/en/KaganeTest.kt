@@ -64,7 +64,7 @@ internal class KaganeTest {
 		assertEquals("pt-BR", body.getJSONArray("content_lang").getString(0))
 		assertEquals("Ongoing", body.getJSONArray("upload_status").getString(0))
 		assertEquals("Manhwa", body.getJSONArray("format").getString(0))
-		assertEquals(setOf("Erotica", "Pornographic"), body.getJSONArray("content_rating").toStringSet())
+		assertEquals(setOf("EighteenPlus"), body.getJSONArray("age_rating").toStringSet())
 		assertEquals(INCLUDED_GENRE, body.getJSONObject("genres").getJSONArray("values").getString(0))
 		assertEquals(EXCLUDED_GENRE, body.getJSONObject("genres").getJSONArray("exclude").getString(0))
 	}

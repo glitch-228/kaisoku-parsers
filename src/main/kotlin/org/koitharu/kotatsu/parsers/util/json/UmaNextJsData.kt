@@ -67,6 +67,45 @@ internal object UmaNextJsData {
                 (validator == null || node.optJSONObject(0)?.let(validator) == true)
     } as? JSONArray
 
+    /** Finds the longest array whose first element passes [validator], or the longest array at all without one */
+    fun findLargestArray(
+        html: String,
+        validator: ((JSONObject) -> Boolean)? = null,
+    ): JSONArray? {
+        var best: JSONArray? = null
+        for (payload in extractPayloads(html)) {
+            collectMatchingArrays(payload, validator) { array ->
+                if (best == null || array.length() > best!!.length()) best = array
+            }
+        }
+        return best
+    }
+
+    private fun collectMatchingArrays(
+        node: Any,
+        validator: ((JSONObject) -> Boolean)?,
+        action: (JSONArray) -> Unit,
+    ) {
+        when (node) {
+            is JSONObject -> {
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectMatchingArrays(node.opt(keys.next()) ?: continue, validator, action)
+                }
+            }
+            is JSONArray -> {
+                if (node.length() > 0 &&
+                    (validator == null || node.optJSONObject(0)?.let(validator) == true)
+                ) {
+                    action(node)
+                }
+                for (i in 0 until node.length()) {
+                    collectMatchingArrays(node.opt(i) ?: continue, validator, action)
+                }
+            }
+        }
+    }
+
     /** App router */
     private fun extractFlightPayloads(html: String): List<Any> {
         val scripts = mutableListOf<String>()

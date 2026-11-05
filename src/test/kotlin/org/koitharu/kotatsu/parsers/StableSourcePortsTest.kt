@@ -41,8 +41,8 @@ internal class StableSourcePortsTest {
 
     @Test fun `Voratoon details and old API id chapters keep saved identities`() = runTest {
         val ctx = Context { request -> when (request.url.encodedPath) {
-            "/series" -> """{"data":[{"id":12,"data":{"title":"Updated","rating":8,"genres":[]}}]}"""
-            "/series/fixture/chapters" -> """{"data":[{"id":55,"data":{"index":2}}]}"""
+            "/api/proxy/series" -> """{"data":[{"id":12,"data":{"title":"Updated","rating":8,"genres":[]}}]}"""
+            "/api/proxy/series/fixture/chapters" -> """{"data":[{"id":55,"data":{"index":2}}]}"""
             else -> """{"data":{"dataImages":{"2":"https://cdn.test/2.jpg","1":"https://cdn.test/1.jpg"}}}"""
         } }
         val parser = Voratoon(ctx)

@@ -2,14 +2,41 @@ package org.koitharu.kotatsu.parsers.site.vmp.es
 
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaSourceParser
+import org.koitharu.kotatsu.parsers.site.vmp.VerComicsParser
+
 import org.koitharu.kotatsu.parsers.model.ContentType
 import org.koitharu.kotatsu.parsers.model.MangaParserSource
-import org.koitharu.kotatsu.parsers.site.vmp.VmpParser
 
-// Other domain name : toonx.net
 @MangaSourceParser("VERCOMICSPORNO", "VerComicsPorno", "es", ContentType.HENTAI)
 internal class VerComicsPorno(context: MangaLoaderContext) :
-	VmpParser(context, MangaParserSource.VERCOMICSPORNO, "vercomicsporno.com") {
-	override val listUrl = "comics-porno/"
-	override val geneUrl = "etiquetas/"
+    VerComicsParser(context,MangaParserSource.VERCOMICSPORNO, "vercomicsporno.com") {
+
+    override val urlSuffix   = "sex-comics"
+    override val genreSuffix = "tags"
+    override val detailsSelector = "article.pp-single"
+    override val genreSelector   = "div.pp-taglist a.pp-tag"
+    override val pageListSelector = "div.pp-comic-content img"
+
+    override val genres = arrayOf(
+        "Ver todos" to "",
+        "Anal" to "anal",
+        "Big Ass" to "big-ass-xxx",
+        "Big Breasts" to "big-breasts-xxx",
+        "Big Cock" to "big-cock",
+        "Big Penis" to "big-penis",
+        "Big Tits" to "big-tits",
+        "Blowjob" to "blowjob",
+        "Culonas" to "culonas-xxx",
+        "Cum" to "cum",
+        "Dark Skin" to "dark-skin",
+        "Furry" to "furry-xxx",
+        "Hot Girls" to "hot-girls-xxx",
+        "Incest" to "incest",
+        "Mamadas" to "mamadas",
+        "Muscle" to "muscle",
+        "Nakadashi" to "nakadashi-xxx",
+        "Sole Female" to "sole-female-xxx",
+        "Sole Male" to "sole-male",
+        "Tetonas" to "tetonas-xxx",
+    )
 }

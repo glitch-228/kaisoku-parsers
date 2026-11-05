@@ -50,7 +50,8 @@ internal class XComic(context: MangaLoaderContext) :
                 SortOrder.ALPHABETICAL -> "field_name_asc"
                 else -> "field_update"
             })
-            .put("incTLangs", JSONArray(listOfNotNull(lang)))
+            // Without a language the list also holds titles that have no English edition, which details then cannot open
+            .put("incTLangs", JSONArray(listOf(lang ?: "en")))
             .put("incGenres", JSONArray(filter.tags.map { it.key }))
             .put("excGenres", JSONArray(filter.tagsExclude.map { it.key }))
             .put("origStatus", JSONArray(filter.states.mapNotNull { it.toApiStatus() }))
@@ -124,8 +125,9 @@ internal class XComic(context: MangaLoaderContext) :
         val flags = language?.let { LANGUAGES[it] } ?: LANGUAGES.getValue("en")
         data class Edition(val id: String, val count: Int, val preferred: Boolean)
         val editions = doc.select("a[href^=/source/]").mapNotNull { link ->
+            // The smallest block around this one link that also says how many chapters it has; its classes change
             val card = link.parents().firstOrNull { parent ->
-                parent.hasClass("rounded-box") && parent.select("a[href^=/source/]").size == 1
+                parent.select("a[href^=/source/]").size == 1 && CHAPTER_COUNT.containsMatchIn(parent.text())
             } ?: return@mapNotNull null
             val count = CHAPTER_COUNT.find(card.text())?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
                 ?: return@mapNotNull null

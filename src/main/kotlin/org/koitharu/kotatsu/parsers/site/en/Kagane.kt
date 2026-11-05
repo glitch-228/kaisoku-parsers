@@ -58,8 +58,19 @@ import kotlinx.coroutines.sync.withLock
 internal class Kagane(context: MangaLoaderContext) :
     PagedMangaParser(context, MangaParserSource.KAGANE, pageSize = 35) {
 
-    override val configKeyDomain = ConfigKey.Domain("kagane.si", "kagane.to")
-    private val apiUrl = "https://$domain"
+    // kagane.org lists titles, but its images fail: the image host only answers the Origin of kagane.moe.
+    override val configKeyDomain = ConfigKey.Domain("kagane.moe", "kagane.cx", "kagane.net")
+
+    // The app keeps a saved domain, and earlier versions used these.
+    private val siteDomain: String
+        get() = domain.takeUnless { it == "kagane.si" || it == "kagane.to" || it == "kagane.org" }
+            ?: configKeyDomain.defaultValue
+
+    private val apiUrl get() = "https://$siteDomain"
+
+    override fun getRequestHeaders(): Headers = super.getRequestHeaders().newBuilder()
+        .set("Referer", "https://$siteDomain/")
+        .build()
 
     private val dataSaverKey = ConfigKey.PreferredImageServer(
         presetValues = mapOf(
@@ -140,8 +151,8 @@ internal class Kagane(context: MangaLoaderContext) :
 
     private suspend fun fetchGenres(): Set<MangaTag> {
         val headers = getRequestHeaders().newBuilder()
-            .add("Origin", "https://$domain")
-            .add("Referer", "https://$domain/")
+            .add("Origin", "https://$siteDomain")
+            .add("Referer", "https://$siteDomain/")
             .build()
         return try {
             val raw = webClient.httpGet("$apiUrl/api/v2/genres/list", headers).parseRaw()
@@ -171,8 +182,8 @@ internal class Kagane(context: MangaLoaderContext) :
     private fun parseContentRating(value: String?): ContentRating? {
         return when (value?.lowercase(Locale.ROOT)) {
             "safe" -> ContentRating.SAFE
-            "suggestive" -> ContentRating.SUGGESTIVE
-            "adult", "erotica", "pornographic" -> ContentRating.ADULT
+            "fifteenplus", "suggestive" -> ContentRating.SUGGESTIVE
+            "eighteenplus", "adult", "erotica", "pornographic" -> ContentRating.ADULT
             else -> null
         }
     }
@@ -237,16 +248,13 @@ internal class Kagane(context: MangaLoaderContext) :
                 })
             }
         }
-        jsonBody.put("content_rating", JSONArray().apply {
+        jsonBody.put("age_rating", JSONArray().apply {
             val ratings = filter.contentRating.ifEmpty {
                 EnumSet.of(ContentRating.SAFE, ContentRating.SUGGESTIVE, ContentRating.ADULT)
             }
             if (ContentRating.SAFE in ratings) put("Safe")
-            if (ContentRating.SUGGESTIVE in ratings) put("Suggestive")
-            if (ContentRating.ADULT in ratings) {
-                put("Erotica")
-                put("Pornographic")
-            }
+            if (ContentRating.SUGGESTIVE in ratings) put("FifteenPlus")
+            if (ContentRating.ADULT in ratings) put("EighteenPlus")
         })
 
         if (filter.states.isNotEmpty()) {
@@ -283,8 +291,8 @@ internal class Kagane(context: MangaLoaderContext) :
         }
 
         val headers = getRequestHeaders().newBuilder()
-            .add("Origin", "https://$domain")
-            .add("Referer", "https://$domain/")
+            .add("Origin", "https://$siteDomain")
+            .add("Referer", "https://$siteDomain/")
             .build()
 
         val responseBody = executeWithCloudflareCheck(
@@ -324,7 +332,7 @@ internal class Kagane(context: MangaLoaderContext) :
             Manga(
                 id = generateUid(id),
                 url = id,
-                publicUrl = "https://$domain/series/$id",
+                publicUrl = "https://$siteDomain/series/$id",
                 coverUrl = coverUrl,
                 title = title,
                 altTitles = emptySet(),
@@ -333,7 +341,7 @@ internal class Kagane(context: MangaLoaderContext) :
                 authors = emptySet(),
                 state = null,
                 source = source,
-                contentRating = parseContentRating(item.optString("content_rating")),
+                contentRating = parseContentRating(item.optString("age_rating").ifBlank { item.optString("content_rating") }),
             )
         }
     }
@@ -342,8 +350,8 @@ internal class Kagane(context: MangaLoaderContext) :
         val seriesId = manga.url
         val url = "$apiUrl/api/v2/series/$seriesId"
         val headers = getRequestHeaders().newBuilder()
-            .add("Origin", "https://$domain")
-            .add("Referer", "https://$domain/")
+            .add("Origin", "https://$siteDomain")
+            .add("Referer", "https://$siteDomain/")
             .build()
         val resp = executeWithCloudflareCheck(
             url = url,
@@ -537,7 +545,7 @@ internal class Kagane(context: MangaLoaderContext) :
             authors = authors,
             tags = genres,
             chapters = chapters,
-            contentRating = parseContentRating(json.optString("content_rating")) ?: manga.contentRating,
+            contentRating = parseContentRating(json.optString("age_rating").ifBlank { json.optString("content_rating") }) ?: manga.contentRating,
         )
     }
 
@@ -622,7 +630,7 @@ internal class Kagane(context: MangaLoaderContext) :
         block: suspend () -> Response,
         parse: (Response) -> T,
     ): T {
-        CloudFlareHelper.getClearanceCookie(context.cookieJar, "https://$domain")
+        CloudFlareHelper.getClearanceCookie(context.cookieJar, "https://$siteDomain")
         val response = block()
         return when (CloudFlareHelper.checkResponseForProtection(response)) {
             CloudFlareHelper.PROTECTION_NOT_DETECTED -> parse(response)
@@ -651,7 +659,7 @@ internal class Kagane(context: MangaLoaderContext) :
 
     private fun requestCloudflareVerification(url: String, cause: Throwable? = null): Nothing {
         try {
-            context.requestBrowserAction(this, "https://$domain/")
+            context.requestBrowserAction(this, "https://$siteDomain/")
         } catch (e: UnsupportedOperationException) {
             throw ParseException(
                 "Cloudflare verification required. Open Kagane in WebView and retry.",
@@ -714,8 +722,8 @@ internal class Kagane(context: MangaLoaderContext) :
             return integrityToken
         }
         val headers = getRequestHeaders().newBuilder()
-            .add("Origin", "https://$domain")
-            .add("Referer", "https://$domain/")
+            .add("Origin", "https://$siteDomain")
+            .add("Referer", "https://$siteDomain/")
             .build()
 
         val response = executeWithCloudflareCheck(
@@ -742,8 +750,8 @@ internal class Kagane(context: MangaLoaderContext) :
     private suspend fun getChallengeResponse(chapterId: String): JSONObject {
         val integrityToken = getIntegrityToken()
         val headers = getRequestHeaders().newBuilder()
-            .add("Origin", "https://$domain")
-            .add("Referer", "https://$domain/")
+            .add("Origin", "https://$siteDomain")
+            .add("Referer", "https://$siteDomain/")
             .add("x-integrity-token", integrityToken)
             .build()
         val challengeUrl = "$apiUrl/api/v2/books/$chapterId?is_datasaver=$isDataSaver"
@@ -763,8 +771,8 @@ internal class Kagane(context: MangaLoaderContext) :
             return integrityToken
         }
         val headers = getRequestHeaders().newBuilder()
-            .add("Origin", "https://$domain")
-            .add("Referer", "https://$domain/")
+            .add("Origin", "https://$siteDomain")
+            .add("Referer", "https://$siteDomain/")
             .build()
         val request = Request.Builder()
             .url(urlBuilder().addPathSegments("api/integrity").build())
@@ -789,8 +797,8 @@ internal class Kagane(context: MangaLoaderContext) :
     private fun refreshAccessTokenBlocking(chapterId: String) {
         val integrityToken = getIntegrityTokenBlocking()
         val headers = getRequestHeaders().newBuilder()
-            .add("Origin", "https://$domain")
-            .add("Referer", "https://$domain/")
+            .add("Origin", "https://$siteDomain")
+            .add("Referer", "https://$siteDomain/")
             .add("x-integrity-token", integrityToken)
             .build()
         val challengeUrl = "$apiUrl/api/v2/books/$chapterId?is_datasaver=$isDataSaver".toHttpUrl()
@@ -821,24 +829,31 @@ internal class Kagane(context: MangaLoaderContext) :
         val request = chain.request()
         val url = request.url
         val host = url.host
+        val hasToken = url.queryParameter("token") != null
         var requestBuilder = request.newBuilder()
             .removeHeader("Content-Encoding")
             .removeHeader("cf-connecting-ip")
-        if (host == domain || host.endsWith(".$domain")) {
+        // Page images come from a separate cache host, which answers 404 without the site's Origin
+        if (host == siteDomain || host.endsWith(".$siteDomain") || hasToken) {
             requestBuilder = requestBuilder
-                .header("Origin", "https://$domain")
-                .header("Referer", "https://$domain/")
+                .header("Origin", "https://$siteDomain")
+                .header("Referer", "https://$siteDomain/")
+        }
+        if (hasToken) {
+            requestBuilder = requestBuilder.header(
+                "Accept",
+                "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.9,*/*;q=0.8",
+            )
         }
         val newRequest = requestBuilder.build()
 
         var response = chain.proceed(newRequest)
 
-        if (url.queryParameterNames.contains("token") &&
-            (response.code == 401 || response.code == 403 || response.code == 507)
-        ) {
+        if (hasToken && (response.code == 401 || response.code == 403 || response.code == 507)) {
             response.close()
+            // Path: /api/v2/books/page/{datasaver/}{chapterId}/{pageUuid}.{ext}
             val segments = url.pathSegments
-            val chapterId = segments.getOrNull(4)
+            val chapterId = if (segments.getOrNull(4) == "datasaver") segments.getOrNull(5) else segments.getOrNull(4)
             if (chapterId != null) {
                 runCatching { refreshAccessTokenBlocking(chapterId) }.onSuccess {
                     val retryRequest = newRequest.newBuilder()

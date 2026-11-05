@@ -135,7 +135,7 @@ internal class SanaScans(context: MangaLoaderContext) :
         return Manga(
             id = generateUid(url), title = getString("postTitle"), url = url, publicUrl = url.toAbsoluteUrl(domain),
             altTitles = optString("alternativeTitles").split('\n').mapNotNullToSet { it.trim().takeIf(String::isNotEmpty) },
-            rating = RATING_UNKNOWN, contentRating = if (optBoolean("hot")) ContentRating.ADULT else null,
+            rating = RATING_UNKNOWN, contentRating = if (optBoolean("adult")) ContentRating.ADULT else null,
             coverUrl = optString("featuredImage").takeIf(String::isNotBlank),
             tags = optJSONArray("genres")?.mapJSON { MangaTag(it.getString("name").trim(), it.getInt("id").toString(), source) }
                 ?.toSet().orEmpty(),
