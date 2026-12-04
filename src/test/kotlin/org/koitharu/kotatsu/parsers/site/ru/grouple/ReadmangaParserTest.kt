@@ -36,6 +36,13 @@ internal class ReadmangaParserTest {
     }
 
 
+    @Test fun `semantic synopsis excludes metadata and comment bodies`() = runTest {
+        val context = ReadmangaContext(domain = "a.zazaza.me", semanticDescription = true)
+        context.parser = ReadmangaParser(context)
+        val seed = context.parser.getList(0, SortOrder.RELEVANCE, MangaListFilter(query = "demo")).single()
+        assertEquals("Current description", context.parser.getDetails(seed).description)
+    }
+
 	@Test
 	fun `current hero markup retains metadata and cover for catalog and saved manga`() = runTest {
 		val context = ReadmangaContext(domain = "a.zazaza.me")
@@ -80,6 +87,7 @@ internal class ReadmangaParserTest {
 	private class ReadmangaContext(
 		private val domain: String? = null,
         private val noCover: Boolean = false,
+        private val semanticDescription: Boolean = false,
 	) : MangaLoaderContext() {
 
 		lateinit var parser: ReadmangaParser
@@ -89,7 +97,7 @@ internal class ReadmangaParserTest {
 
 		override val httpClient: OkHttpClient = OkHttpClient.Builder()
 			.addInterceptor { chain -> parser.intercept(chain) }
-			.addInterceptor(ReadmangaInterceptor(requestedUrls, noCover))
+			.addInterceptor(ReadmangaInterceptor(requestedUrls, noCover, semanticDescription))
 			.build()
 
 		override fun getConfig(source: MangaSource): MangaSourceConfig {
@@ -129,6 +137,7 @@ internal class ReadmangaParserTest {
 	private class ReadmangaInterceptor(
 		private val requestedUrls: MutableList<String>,
         private val noCover: Boolean,
+        private val semanticDescription: Boolean,
 	) : Interceptor {
 
 		override fun intercept(chain: Interceptor.Chain): Response {
@@ -145,7 +154,9 @@ internal class ReadmangaParserTest {
 				"/search/advanced" -> error("Query-only search must not request the advanced filter form")
 				else -> return response(request, code = 404, body = "Not found")
 			}
-			if (noCover) body = org.jsoup.Jsoup.parse(body).apply { select("div.img, img").remove() }.outerHtml()
+			if (semanticDescription) body = body.replace("<div class=\"cr-description__content\" itemprop=\"description\">",
+                "<meta itemprop=\"description\" content=\"Wrong metadata\"><div class=\"comments-item__content\" itemprop=\"description\">Wrong comment</div><div itemprop=\"description\">")
+            if (noCover) body = org.jsoup.Jsoup.parse(body).apply { select("div.img, img").remove() }.outerHtml()
             return response(request, code = 200, body = body)
 		}
 
