@@ -1,0 +1,67 @@
+// V2 build-only packaging. Ordinary builds never read a private key or publish.
+def moduleTool = file('bundle/source_modules.py')
+def moduleApi = layout.buildDirectory.dir('generated/sourceModuleApi/main')
+def sdkRoot = providers.environmentVariable('ANDROID_HOME').orElse(providers.environmentVariable('ANDROID_SDK_ROOT')).getOrElse('/opt/android-sdk')
+def runModuleTool = { List arguments ->
+    def execution = providers.exec { commandLine arguments }
+    def output = execution.standardOutput.asText.get()
+    def errors = execution.standardError.asText.get()
+    if (!output.isBlank()) logger.lifecycle(output.trim())
+    if (!errors.isBlank()) logger.lifecycle(errors.trim())
+    execution.result.get().assertNormalExitValue()
+}
+tasks.register('generateNativeModuleApi') {
+    inputs.files(file('api/source-module-v2.txt'), file('api/source-module-v2-capabilities.json'), file('gradle/libs.versions.toml'), moduleTool)
+    outputs.dir(moduleApi)
+    doLast { runModuleTool(['python3', moduleTool.toString(), 'generate-api', '--out', moduleApi.get().asFile.toString()]) }
+}
+kotlin.sourceSets.named('main') { kotlin.srcDir(moduleApi) }
+tasks.named('compileKotlin').configure { dependsOn 'generateNativeModuleApi' }
+tasks.matching { it.name == 'kspKotlin' }.configureEach { dependsOn 'generateNativeModuleApi' }
+tasks.register('checkNativeModuleApi') {
+    dependsOn 'classes'
+    doLast { runModuleTool(['python3', moduleTool.toString(), 'check-abi']) }
+}
+['sources', 'protection'].each { role ->
+    tasks.register(role == 'sources' ? 'nativeSourceModuleBundle' : 'nativeProtectionModuleBundle') {
+        dependsOn 'checkNativeModuleApi'
+        group = 'distribution'
+        doLast {
+            def required = ['moduleKeyFile', 'moduleVersion', 'moduleReleaseTag']
+            required.each { if (!providers.gradleProperty(it).isPresent()) throw new GradleException('Missing -P' + it) }
+            def tag = providers.gradleProperty('moduleReleaseTag').get()
+            if (!(tag ==~ /parsers-v2-[0-9]{8}\.[0-9]+/)) throw new GradleException('Invalid reviewed module release tag')
+            def repository = role == 'sources' ? 'kaisoku.sources.v2' : 'kaisoku.protection.v2'
+            def root = 'https://raw.githubusercontent.com/glitch-228/kaisoku-parsers/source-updates/v2/' + role
+            def version = providers.gradleProperty('moduleVersion').get()
+            runModuleTool(['python3', moduleTool.toString(), 'bundle', '--kind', role,
+                '--out', layout.buildDirectory.dir('sourceModules/' + role).get().asFile.toString(),
+                '--sdk', sdkRoot, '--classpath', configurations.runtimeClasspath.asPath,
+                '--key', providers.gradleProperty('moduleKeyFile').get(), '--repository', repository,
+                '--version', version, '--manifest-url', root + '/manifest.json',
+                '--archive-url', 'https://github.com/glitch-228/kaisoku-parsers/releases/download/' + tag + '/' + role + '-' + version + '.zip'])
+        }
+    }
+}
+// A small instrumented Android host uses the real shared SDK/dependencies, without an app UI/runtime dependency.
+def probe = sourceSets.create('moduleProbe')
+kotlin.sourceSets.named('moduleProbe') { kotlin.srcDir('bundle/android') }
+configurations.moduleProbeImplementation.extendsFrom(configurations.implementation)
+def androidJar = new File(sdkRoot, 'platforms/android-36/android.jar')
+if (!androidJar.exists()) androidJar = new File(sdkRoot, 'platforms/android-36.1/android.jar')
+probe.compileClasspath += sourceSets.main.output + files(androidJar)
+probe.runtimeClasspath += sourceSets.main.output
+tasks.named('compileModuleProbeKotlin').configure { dependsOn 'classes' }
+tasks.register('prepareModuleProbe') {
+    dependsOn 'moduleProbeClasses'
+    doLast {
+        def output = layout.buildDirectory.dir('moduleProbe').get().asFile
+        output.mkdirs()
+        new File(output, 'classpath.json').text = groovy.json.JsonOutput.toJson([
+            main: sourceSets.main.output.classesDirs.files.collect { it.absolutePath },
+            probe: probe.output.classesDirs.files.collect { it.absolutePath },
+            dependencies: configurations.runtimeClasspath.files.collect { it.absolutePath },
+            android: androidJar.absolutePath,
+        ])
+    }
+}

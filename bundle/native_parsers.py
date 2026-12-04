@@ -29,7 +29,7 @@ def contract_sources():
     files = []
     for p in base.rglob('*.kt'):
         relative = p.relative_to(base).as_posix()
-        if not owned(PACKAGE + relative[:-3]) and not relative.startswith('site/'):
+        if not owned(PACKAGE + relative[:-3]) and not relative.startswith(('site/', 'modules/impl/')):
             files.append(p)
     return sorted(files)
 
@@ -216,7 +216,7 @@ def main():
     classes = [class_info(p.read_bytes()) for p in files]
     lines = []
     for c in classes:
-        if owned(c['name']) or c['name'] == PACKAGE+'NativeParserApi' or re.search(r'\$\d', c['name']): continue
+        if owned(c['name']) or c['name'].startswith(PACKAGE+'modules/impl/') or c['name'] in (PACKAGE+'NativeParserApi', PACKAGE+'NativeModuleApiV2') or re.search(r'\$\d', c['name']): continue
         lines.append(json.dumps({k:c[k] for k in ['name','access','parent','interfaces','members']}, sort_keys=True))
     abi = '\n'.join(sorted(lines)) + '\n'
     record = ROOT/'api/native-parser-v1.txt'

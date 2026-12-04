@@ -79,3 +79,5 @@ dependencies {
 tasks.register<ReportGenerateTask>("generateTestsReport")
 
 apply(from = "native-bundle.gradle")
+
+apply(from = "source-modules.gradle")
