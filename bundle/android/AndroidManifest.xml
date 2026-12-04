@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.glitch228.kaisoku.moduleprobe">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="Kaisoku module check" android:hasCode="true" android:debuggable="true" android:allowBackup="false" />
+    <instrumentation android:name="io.github.glitch228.kaisoku.moduleprobe.ModuleRuntimeProbe" android:targetPackage="io.github.glitch228.kaisoku.moduleprobe" />
+</manifest>

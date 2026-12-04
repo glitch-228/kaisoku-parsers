@@ -1,0 +1,103 @@
+name: Reviewed source module release
+
+on:
+  push:
+    tags: ['parsers-v2-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-source-feed
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'glitch-228/kaisoku-parsers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate reviewed tag and initial host acceptance
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,re,json
+          from pathlib import Path
+          tag=os.environ['RELEASE_TAG']
+          assert re.fullmatch(r'parsers-v2-[0-9]{8}\.[0-9]+',tag)
+          gate=json.loads(Path('api/source-update-android-host.json').read_text())
+          assert gate['status']=='complete' and gate['execution']=='Android ART'
+          assert all(gate['checks'][name] for name in ['newMangaId','newNovelId','restart','healthyRollback','protectionPolicy','extensionIsolation','identityRoundTrip'])
+          PYCODE
+          git merge-base --is-ancestor HEAD origin/master
+      - name: Check delivery boundaries
+        run: python3 -m unittest discover -s bundle -p 'test_*.py' -v
+      - name: Install Android lab tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-36' 'build-tools;36.1.0' 'platform-tools' 'emulator' 'system-images;android-26;google_apis;x86_64'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Test and package unsigned rehearsal
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,re,subprocess,pathlib
+          tag=os.environ['RELEASE_TAG']
+          date,sequence=re.fullmatch(r'parsers-v2-([0-9]{8})\.([0-9]+)',tag).groups()
+          assert int(sequence)<100
+          version=str(int(date)*100+int(sequence))
+          key=pathlib.Path(os.environ['RUNNER_TEMP'])/'rehearsal.pem'
+          with open(os.devnull,'w') as output:
+              subprocess.run(['python3','bundle/native_parsers.py','keygen','--key',str(key)],stdout=output,check=True)
+          subprocess.run(['./gradlew','test','checkNativeParserApi','checkNativeModuleApi','prepareModuleProbe',
+              'nativeSourceModuleBundle','nativeProtectionModuleBundle','--no-daemon','--no-parallel','--max-workers=2',
+              '-PmoduleKeyFile='+str(key),'-PmoduleVersion='+version,'-PmoduleReleaseTag='+tag],check=True)
+          PYCODE
+          python3 - <<'PYCODE'
+          import json,sys
+          sys.path.insert(0,'bundle')
+          import source_modules
+          gate=json.load(open('api/source-update-android-host.json'))
+          assert gate['contract']==source_modules.contract(),'Initial app acceptance is for a different SDK'
+          PYCODE
+      - name: Exercise actual Android module loading
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/module-avd
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name module-api26 --package 'system-images;android-26;google_apis;x86_64' --force
+          "$ANDROID_HOME/emulator/emulator" -avd module-api26 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 -cores 2 -port 5588 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb -s emulator-5588 wait-for-device
+          timeout 300 adb -s emulator-5588 shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+          python3 bundle/android_check.py --sdk "$ANDROID_HOME" --out build/androidAcceptance --serial emulator-5588
+      - name: Sign and publish assets, then advance feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          SOURCE_MODULE_SIGNING_KEY: ${{ secrets.SOURCE_MODULE_SIGNING_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,pathlib,subprocess
+          key=pathlib.Path(os.environ['RUNNER_TEMP'])/'source-publisher.pem'
+          try:
+              key.write_text(os.environ['SOURCE_MODULE_SIGNING_KEY']);key.chmod(0o600)
+              subprocess.run(['gh','auth','setup-git'],check=True)
+              subprocess.run(['python3','bundle/publish_source_feed.py','--tag',os.environ['RELEASE_TAG'],
+                  '--key',str(key),'--acceptance','build/androidAcceptance/acceptance.json'],check=True)
+          finally:key.unlink(missing_ok=True)
+          PYCODE

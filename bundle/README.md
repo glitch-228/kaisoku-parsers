@@ -1,8 +1,42 @@
-# Signed native parser repositories
+# Signed source updates
 
-This optional client format updates implementations of the APK's existing built-in sources. It does not replace Mihon, LNReader or JAR plugin repositories. Android8+ is required for native updates; the built-in parsers remain available on earlier supported versions. No signing key or hosted repository is supplied automatically.
+## V2 source and website compatibility feed
 
-Add an HTTPS `repository.json` link in Settings → Sources → Native parser updates. Review the full publisher fingerprint and explicitly trust the repository: its code has the app's permissions. Several repositories may be installed. Their visible order determines the winner for overlapping source IDs; non-overlapping sources combine. Enabling, disabling, removing and reprioritizing code takes effect after restarting Kaisoku. Source IDs, settings, library titles and chapter references stay unchanged.
+Kaisoku's V2 host can load native manga and text-novel implementations, including new source identities, from a signed catalogue. New sources appear disabled in the source catalogue. Downloaded code takes effect on the next app start; the bundled implementations remain available as fallback. Mihon, LNReader and JAR extensions retain their own repositories and APIs.
+
+The official source and shared website-compatibility descriptors live under:
+
+- `https://raw.githubusercontent.com/glitch-228/kaisoku-parsers/source-updates/v2/sources/repository.json`
+- `https://raw.githubusercontent.com/glitch-228/kaisoku-parsers/source-updates/v2/protection/repository.json`
+
+The app pins the official public key. Shared website-compatibility policy accepts only that publisher; custom trusted repositories can supply sources. Repository priority chooses overlapping sources, while non-overlapping catalogues combine. Settings, source IDs, title IDs and chapter references remain host-owned. A module is trusted executable code, not sandboxed site data.
+
+Updates default to enabled and Wi-Fi only when the user has no saved choice. Checks share a six-hour cadence with installed extensions. Installations are staged and verified, active code is not replaced within a process, and rejected generations can recover the previous healthy version. An APK is still required when the shared SDK, runtime dependencies, Android capabilities or native libraries change. The V2 contract deliberately excludes source bodies and catalogue membership.
+
+### Reviewed publication
+
+`source-modules.yml` publishes only reviewed `parsers-v2-YYYYMMDD.N` tags whose commits are reachable from master. A normal push or pull request cannot publish a feed. Configure the repository's `SOURCE_MODULE_SIGNING_KEY` Actions secret with the private half of the reviewed `api/source-publisher-v2.json` pin; keep the private key outside source control. The initial host acceptance record must contain executed Android new-ID, restart, rollback, protection and extension-isolation checks for this exact SDK contract.
+
+For a local rehearsal:
+
+```sh
+./gradlew test checkNativeParserApi checkNativeModuleApi prepareModuleProbe \
+    nativeSourceModuleBundle nativeProtectionModuleBundle \
+    -PmoduleKeyFile=/private/source-publisher.pem \
+    -PmoduleVersion=2026120501 -PmoduleReleaseTag=parsers-v2-20261205.1
+python3 -m unittest discover -s bundle -p 'test_*.py' -v
+python3 bundle/android_check.py --sdk "$ANDROID_HOME" --out build/androidAcceptance --serial emulator-5588
+python3 bundle/publish_source_feed.py --tag parsers-v2-20261205.1 \
+    --key /private/source-publisher.pem --acceptance build/androidAcceptance/acceptance.json --dry-run
+```
+
+The Android check requires an explicitly selected disposable emulator. Publishing requires the checked-out reviewed tag, matching packaged provenance, unchanged archive hashes and exact Android-checked manifests. Release assets are immutable and published without changing the latest release. Both feed pointers advance together only after their strict-HTTPS archive hashes are verified. No forced branch updates or automatic key rotation are used.
+
+V2 uses the reviewed parent ABI in `api/source-module-v2.txt` and capability record. Module-private parser/context/enum copies map all returned models and request tags back to canonical host identities. Models, configuration, SDK types, extension APIs and runtime dependencies stay parent-owned. Namespace checks are not a security sandbox. Android8+ is required for native DEX delivery; ordinary extension checks continue on older supported Android versions.
+
+## Legacy V1 repositories
+
+The optional legacy format updates implementations of source IDs already present in an APK. Existing manually trusted repositories remain supported independently of the official V2 feed. Add an HTTPS repository descriptor in Sources settings and review its signing fingerprint and code trust. Repository and priority changes apply after restarting Kaisoku.
 
 ## Publisher build
 

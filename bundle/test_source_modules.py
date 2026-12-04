@@ -1,0 +1,83 @@
+import base64
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import source_modules as modules
+import publish_source_feed as publisher
+
+class SourceModuleContractsTest(unittest.TestCase):
+ def test_role_ownership_excludes_host_sdk_and_extensions(self):
+  for name in ['org/koitharu/kotatsu/parsers/modules/api/SourceModuleV2', 'org/koitharu/kotatsu/parsers/model/Manga',
+               'okhttp3/OkHttpClient', 'eu/kanade/tachiyomi/source/Source']:
+   for role in ['sources','protection']:self.assertFalse(modules.owns(name,role))
+  for name in [modules.SOURCE_ENTRY, modules.PACKAGE+'MangaParser',modules.PACKAGE+'model/MangaParserSource',
+               'org/koitharu/kotatsu/site/Fixture', 'org/koitharu/kotatsu/core/parser/CSSBackground']:
+   self.assertTrue(modules.owns(name,'sources'));self.assertFalse(modules.owns(name,'protection'))
+  self.assertTrue(modules.owns(modules.PROTECTION_ENTRY,'protection'))
+  self.assertFalse(modules.owns(modules.PROTECTION_ENTRY,'sources'))
+ def test_contract_ignores_implementation_and_changes_with_shared_sdk(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);(root/'api').mkdir();(root/'gradle').mkdir()
+   api=root/'api/source-module-v2.txt';api.write_text('shared signatures')
+   caps=root/'api/source-module-v2-capabilities.json';caps.write_text('{"api":2}')
+   (root/'gradle/libs.versions.toml').write_bytes((modules.ROOT/'gradle/libs.versions.toml').read_bytes())
+   with mock.patch.multiple(modules,ROOT=root,SDK_RECORD=api,CAPABILITIES=caps):
+    first=modules.contract();(root/'source.kt').write_text('new source')
+    self.assertEqual(first,modules.contract())
+    api.write_text('new shared method');self.assertNotEqual(first,modules.contract())
+
+class PublisherGateTest(unittest.TestCase):
+ def fixture(self,root):
+  (root/'api').mkdir();key=b'public fixture key'
+  (root/'api/source-publisher-v2.json').write_text(json.dumps({'fingerprint':hashlib.sha256(key).hexdigest()}))
+  checks=dict.fromkeys(['newMangaId','newNovelId','restart','healthyRollback','protectionPolicy','extensionIsolation','identityRoundTrip'],True)
+  gate={'status':'complete','execution':'Android ART','contract':'fixture-api','checks':checks}
+  (root/'api/source-update-android-host.json').write_text(json.dumps(gate))
+  tag='parsers-v2-20261205.1';acceptance={'status':'complete','execution':'Android ART'}
+  folders=root/'modules'
+  for role in ['sources','protection']:
+   folder=folders/role;folder.mkdir(parents=True)
+   archive=folder/f'{role}-2026120501.zip';archive.write_bytes(b'private unit fixture archive')
+   payload={'format':2,'kind':role,'repository':f'kaisoku.{role}.v2','contract':'fixture-api','version':2026120501,
+    'archive':f'https://github.com/glitch-228/kaisoku-parsers/releases/download/{tag}/{archive.name}',
+    'sha256':publisher.sha(archive),'size':archive.stat().st_size}
+   manifest=folder/'manifest.json'
+   manifest.write_text(json.dumps({'payload':base64.b64encode(json.dumps(payload).encode()).decode(),'signature':'rehearsal'}))
+   acceptance[role+'_manifest']=publisher.sha(manifest)
+   (folder/'repository.json').write_text(json.dumps({'id':payload['repository'],'manifest':f'https://raw.githubusercontent.com/glitch-228/kaisoku-parsers/source-updates/v2/{role}/manifest.json','key':'rehearsal'}))
+   (folder/'provenance.json').write_text(json.dumps({'commit':'reviewed-commit','archive':archive.name}))
+  accepted=root/'acceptance.json';accepted.write_text(json.dumps(acceptance))
+  args=type('Arguments',(),dict(tag=tag,modules=folders,acceptance=accepted,key=root/'private-key',dry_run=True))()
+  return args,key
+ def run_gate(self,root,args,key):
+  with mock.patch.object(publisher,'ROOT',root),mock.patch.object(publisher,'git',return_value='reviewed-commit'),       mock.patch.object(publisher.source_modules,'contract',return_value='fixture-api'),       mock.patch.object(publisher.subprocess,'run',return_value=subprocess.CompletedProcess([],0)),       mock.patch.object(publisher.subprocess,'check_output',side_effect=lambda cmd,**kw: key if cmd[:2]==['openssl','pkey'] else b'fixture-signature'),       mock.patch.object(publisher,'gh',side_effect=AssertionError('Dry-run tried a remote mutation')),       mock.patch.object(publisher.urllib.request,'urlopen',side_effect=AssertionError('Dry-run tried network')),       contextlib.redirect_stdout(io.StringIO()):publisher.publish(args)
+ def test_valid_dry_run_never_publishes_or_contacts_services(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.fixture(root);self.run_gate(root,args,key)
+ def test_missing_android_host_gate_prevents_signing(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.fixture(root);(root/'api/source-update-android-host.json').unlink()
+   with self.assertRaises(FileNotFoundError):self.run_gate(root,args,key)
+ def test_mismatched_runtime_evidence_is_rejected(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.fixture(root);value=json.loads(args.acceptance.read_text());value['sources_manifest']='wrong';args.acceptance.write_text(json.dumps(value))
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+ def test_changed_archive_cannot_reuse_android_acceptance(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.fixture(root);next((args.modules/'sources').glob('*.zip')).write_bytes(b'changed')
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+ def test_wrong_publisher_key_and_ordinary_tag_are_rejected(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.fixture(root)
+   with self.assertRaises(AssertionError):self.run_gate(root,args,b'wrong public key')
+   args.tag='master'
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+
+if __name__=='__main__':unittest.main()
