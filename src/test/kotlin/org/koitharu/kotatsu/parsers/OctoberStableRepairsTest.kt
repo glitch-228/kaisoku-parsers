@@ -29,7 +29,7 @@ import javax.crypto.spec.SecretKeySpec
 internal class OctoberStableRepairsTest {
     @Test fun `Ikiru legacy domain and references keep saved title and chapter identities`() = runTest {
         val ctx = Context("06.ikiru.wtf") { request -> when {
-            request.url.encodedPath.contains("/chapter/") -> """{"data":{"medias":[{"filePath":"https://cdn.test/p.webp","pageNumber":1}]}}"""
+            request.url.encodedPath.contains("/chapters/") -> """{"data":{"pages":[{"filePath":"https://cdn.test/p.webp","pageNumber":1}]}}"""
             else -> """{"data":{"title":"Updated","metadata":{},"chapters":{"chapters":[{"number":"1.5"}]}}}"""
         } }
         val parser = Ikiru(ctx)
@@ -41,28 +41,27 @@ internal class OctoberStableRepairsTest {
         val chapter = details.chapters!!.single()
         assertEquals(parser.generateUid("/manga/fixture/chapter-1.5"), chapter.id)
         assertEquals("https://cdn.test/p.webp", parser.getPages(chapter.copy(url = "https://05.ikiru.wtf/manga/fixture/chapter-1.5/")).single().url)
-        assertTrue(ctx.requests.all { it.url.host == "09.ikiru.wtf" })
-        assertEquals("fixture", ctx.requests.last().url.queryParameter("mangaSlug"))
+        assertTrue(ctx.requests.all { it.url.host == "v1.ikiru.wtf" })
+        assertEquals("/api/v1/series/fixture/chapters/1.5", ctx.requests.last().url.encodedPath)
     }
 
     @Test fun `Ikiru pagination filters and custom hosts stay independent`() = runTest {
         val ctx = Context("custom.test") { """{"data":{"mangas":[]}}""" }
         val parser = Ikiru(ctx)
-        parser.getListPage(3, SortOrder.ALPHABETICAL, MangaListFilter(query = "a & b", types = setOf(ContentType.MANHWA)))
+        parser.getList(40, SortOrder.ALPHABETICAL, MangaListFilter(query = "a & b", types = setOf(ContentType.MANHWA)))
         val url = ctx.requests.single().url
         assertEquals("custom.test", url.host)
         assertEquals("3", url.queryParameter("page"))
-        assertEquals("a & b", url.queryParameter("query"))
-        assertEquals("title", url.queryParameter("sortBy"))
-        assertEquals("asc", url.queryParameter("sort"))
-        assertEquals("MANHWA", url.queryParameter("type"))
+        assertEquals("a & b", url.queryParameter("q"))
+        assertEquals("title", url.queryParameter("sort"))
+        assertEquals("Manhwa", url.queryParameter("type"))
     }
 
     @Test fun `Ikiru missing chapters and Voratoon encrypted responses do not erase caches`() = runTest {
         val parser = Ikiru(Context { """{"data":{"title":"Title"}}""" })
-        try { parser.getDetails(manga(parser.source, "/manga/fixture")); fail("Missing list must fail") } catch (_: org.json.JSONException) {}
+        try { parser.getDetails(manga(parser.source, "/manga/fixture")); fail("Missing list must fail") } catch (_: org.koitharu.kotatsu.parsers.exception.ParseException) {}
         val vora = Voratoon(Context { """{"encrypted":"v1.future-format"}""" })
-        try { vora.getListPage(1, SortOrder.UPDATED, MangaListFilter()); fail("Encryption cannot be an empty catalog") } catch (_: org.json.JSONException) {}
+        try { vora.getListPage(1, SortOrder.UPDATED, MangaListFilter()); fail("Encryption cannot be an empty catalog") } catch (_: org.koitharu.kotatsu.parsers.exception.NotFoundException) {}
     }
 
     @Test fun `MangaTV accepts authenticated ReaderBlob without evaluating scripts`() = runTest {

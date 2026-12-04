@@ -23,35 +23,35 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 internal class StableSourcePortsTest {
     @Test fun `Voratoon current filters retain numeric catalog identity`() = runTest {
-        val ctx = Context { """{"data":[{"id":12,"data":{"slug":"fixture","title":"Title","rating":7}}]}""" }
+        val ctx = Context { voraHtml("""{"series":[{"id":12,"data":{"slug":"fixture","title":"Title","rating":7}}],"seriesMeta":{}}""") }
         val parser = Voratoon(ctx)
         val tags = setOf(MangaTag("Fantasy", "28", parser.source), MangaTag("Action", "3", parser.source))
         val manga = parser.getListPage(2, SortOrder.ALPHABETICAL, MangaListFilter(
             query = "a & b", tags = tags, states = setOf(MangaState.FINISHED), types = setOf(ContentType.MANHWA),
         )).single()
         val url = ctx.requests.single().url
-        assertEquals("genreIds==28;genreIds==3;format=in=(manhwa);status=in=(completed)", url.queryParameter("filter"))
-        assertEquals(1, url.queryParameterValues("filter").size)
-        assertEquals("title", url.queryParameter("sort"))
-        assertEquals("asc", url.queryParameter("sortOrder"))
-        assertEquals("a & b", url.queryParameter("title"))
+        assertEquals("fantasy,action", url.queryParameter("genre"))
+        assertEquals("az", url.queryParameter("sort"))
+        assertEquals("a & b", url.queryParameter("q"))
         assertEquals(parser.generateUid(12L), manga.id)
         assertEquals("/series/fixture", manga.url)
     }
 
     @Test fun `Voratoon details and old API id chapters keep saved identities`() = runTest {
-        val ctx = Context { request -> when (request.url.encodedPath) {
-            "/api/proxy/series" -> """{"data":[{"id":12,"data":{"title":"Updated","rating":8,"genres":[]}}]}"""
-            "/api/proxy/series/fixture/chapters" -> """{"data":[{"id":55,"data":{"index":2}}]}"""
-            else -> """{"data":{"dataImages":{"2":"https://cdn.test/2.jpg","1":"https://cdn.test/1.jpg"}}}"""
-        } }
+        val ctx = Context { request ->
+            if (request.url.encodedPath.contains("/chapter/")) {
+                voraHtml("""{"chapter":{"id":55,"data":{"images":["https://cdn.test/1.jpg","https://cdn.test/2.jpg"]}},"chapters":[]}""")
+            } else {
+                voraHtml("""{"series":[{"id":12,"data":{"slug":"fixture","title":"Updated","rating":8,"genres":[]}}],"chapters":[{"id":55,"data":{"index":2}}]}""")
+            }
+        }
         val parser = Voratoon(ctx)
         val saved = manga(parser.source, "/series/fixture")
         val details = parser.getDetails(saved)
         assertEquals(saved.id, details.id)
         val chapter = details.chapters!!.single()
         assertEquals(parser.generateUid(55L), chapter.id)
-        assertEquals("/series/fixture/chapters/2", chapter.url)
+        assertEquals("/series/fixture/chapter/2", chapter.url)
         assertEquals(listOf("https://cdn.test/1.jpg", "https://cdn.test/2.jpg"), parser.getPages(chapter).map { it.url })
     }
 
@@ -106,8 +106,8 @@ internal class StableSourcePortsTest {
         val ctx = Context { request -> when {
             request.url.encodedPath.endsWith("ajax/chapters/") -> """<li class='wp-manga-chapter'><a href='/manga/fixture/cap-1/'>Cap 1</a><span class='chapter-release-date'><i>01/10/2026</i></span></li>"""
             request.url.encodedPath.contains("cap-1") -> """<div class='main-col-inner'><div class='reading-content'><div class='page-break'><img src='https://cdn.test/page.jpg'></div></div></div>"""
-            request.url.encodedPath.contains("fixture") -> """<h1>Fixture</h1><div class='summary__content'>Description</div><div id='manga-chapters-holder' data-id='1'></div>"""
-            else -> """<div class='row c-tabs-item__content'><div class='tab-thumb'><a href='/manga/fixture/'><img src='/cover.jpg'></a></div><div class='tab-summary'><h3>Fixture</h3></div></div>"""
+            request.url.encodedPath.contains("fixture") -> """<h1 id='mch-work-title'>Fixture</h1><div id='mch-work-synopsis'>Description</div><div id='manga-chapters-holder' data-id='1'></div>"""
+            else -> """<li class='mch-catalogue-card'><div class='mch-catalogue-card__title'><a href='/manga/fixture/'>Fixture</a></div><div class='mch-catalogue-card__cover'><img src='/cover.jpg'></div></li>"""
         } }
         val parser = HanamiHeaven(ctx)
         val entry = parser.getListPage(0, SortOrder.UPDATED, MangaListFilter()).single()
@@ -175,6 +175,11 @@ internal class StableSourcePortsTest {
         assertEquals("Bearer first", ctx.requests[0].header("Authorization"))
         assertNull(ctx.requests[1].header("Authorization"))
         assertEquals(2, ctx.authReads)
+    }
+
+    private fun voraHtml(json: String): String {
+        val chunk = JSONArray().put(1).put("0:$json\n")
+        return "<script>self.__next_f.push($chunk)</script>"
     }
 
     private fun xcomicContext(stalled: Boolean = false) = Context { request ->
