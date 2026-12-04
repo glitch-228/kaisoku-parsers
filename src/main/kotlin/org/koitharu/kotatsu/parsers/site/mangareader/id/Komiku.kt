@@ -215,6 +215,7 @@ internal class Komiku(context: MangaLoaderContext) :
 		)
 	}
 
+
 	private suspend fun fetchAvailableTags(): Set<MangaTag> {
 		val doc = webClient.httpGet("https://$domain/pustaka/").parseHtml()
         // Every genre shows its title count, as "Action (4.179)". Many have none, and some are listed

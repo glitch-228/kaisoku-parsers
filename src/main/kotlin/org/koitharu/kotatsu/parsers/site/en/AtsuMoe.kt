@@ -3,6 +3,7 @@ package org.koitharu.kotatsu.parsers.site.en
 import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaSourceParser
@@ -365,8 +366,7 @@ internal class AtsuMoe(context: MangaLoaderContext) :
         val readChapter = json.getJSONObject("readChapter")
         val pages = readChapter.getJSONArray("pages")
 
-        return (0 until pages.length()).map { i ->
-            val page = pages.getJSONObject(i)
+        return orderAtsuPages(pages).map { page ->
             val imagePath = page.getString("image")
             val fullUrl = toImageUrl(imagePath)
 
@@ -408,4 +408,21 @@ internal class AtsuMoe(context: MangaLoaderContext) :
     private companion object {
         const val GENRE_KEY_PREFIX = "genre:"
     }
+}
+
+/** Sort only complete, unambiguous sequences of numeric filenames. */
+internal fun orderAtsuPages(pages: JSONArray): List<JSONObject> {
+    val original = List(pages.length()) { pages.getJSONObject(it) }
+    if (original.size <= 1) return original
+    val numbered = original.map { page ->
+        val number = page.getString("image").substringBefore('?').substringAfterLast('/')
+            .substringBeforeLast('.').toIntOrNull() ?: return original
+        number to page
+    }
+    val numbers = numbered.map { it.first }.toSet()
+    val start = numbers.minOrNull() ?: return original
+    if (start !in 0..1 || numbers.size != original.size || numbers.maxOrNull()!! - start != original.size - 1) {
+        return original
+    }
+    return numbered.sortedBy { it.first }.map { it.second }
 }

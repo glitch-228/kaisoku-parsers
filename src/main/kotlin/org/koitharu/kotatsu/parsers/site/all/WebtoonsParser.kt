@@ -331,7 +331,7 @@ internal abstract class WebtoonsParser(
 				.optJSONObject("assets")
 				?.optJSONObject("images")
 				?: return@runCatching emptyList()
-			images.keySet()
+			images.keys().asSequence().toList()
 				.filter { "layer" in it }
 				.mapIndexedNotNull { index, key ->
 					images.optString(key).takeIf { it.isNotBlank() }?.let { path ->

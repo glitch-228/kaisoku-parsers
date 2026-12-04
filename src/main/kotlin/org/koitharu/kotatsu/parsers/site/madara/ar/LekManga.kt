@@ -6,9 +6,12 @@ import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaParserSource
 import org.koitharu.kotatsu.parsers.site.madara.MadaraParser
 
+// The site moved from lekmanga.net, which now forwards here. The old address is not kept as an alternative:
+// a forwarded list request arrives as a GET, which the site answers with HTTP 400.
 @MangaSourceParser("MANGALEK", "LekManga", "ar")
 internal class LekManga(context: MangaLoaderContext) :
-	MadaraParser(context, MangaParserSource.MANGALEK, "mangalik.net", pageSize = 10) {
+    MadaraParser(context, MangaParserSource.MANGALEK, "mangalik.net", pageSize = 10) {
+    override val selectTitle = "div.post-title h1, body > h1"
     override val postReq = true
     override val withoutAjax = true
     override val stylePage = ""
