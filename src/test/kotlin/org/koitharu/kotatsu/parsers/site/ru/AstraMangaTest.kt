@@ -37,10 +37,12 @@ internal class AstraMangaTest {
 
 		assertEquals("Demo Astra Title", manga.title)
 		assertEquals("/manga/demo-astra-title", manga.url)
+		assertEquals("https://astramanga.org/media/titles/101/cover.webp", manga.coverUrl)
 		assertEquals("https://astramanga.org/manga/demo-astra-title", manga.publicUrl)
 
 		val details = parser.getDetails(manga)
 		assertEquals("Detailed synopsis", details.description)
+		assertEquals("https://astramanga.org/media/titles/101/updated.jpg", details.coverUrl)
 		assertEquals(MangaState.ONGOING, details.state)
 		assertEquals(setOf("Action", "Drama"), details.tags.mapTo(mutableSetOf()) { it.title })
 
@@ -71,14 +73,27 @@ internal class AstraMangaTest {
 		)
 	}
 
-	private class AstraContext : MangaLoaderContext() {
+	@Test
+	fun `missing details cover preserves catalogue cover`() = runTest {
+		val context = AstraContext(DETAILS_JSON.replace("\"/media/titles/101/updated.jpg\"", "null"))
+		val parser = AstraManga(context)
+		val filter = MangaListFilter(
+			query = "test title",
+			tags = setOf(MangaTag("Action", "action", parser.source)),
+			states = setOf(MangaState.ONGOING),
+		)
+		val manga = parser.getList(0, SortOrder.NEWEST, filter).single()
+		assertEquals("https://astramanga.org/media/titles/101/cover.webp", parser.getDetails(manga).coverUrl)
+	}
+
+	private class AstraContext(details: String = DETAILS_JSON) : MangaLoaderContext() {
 
 		val requestedUrls = mutableListOf<String>()
 
 		override val cookieJar: CookieJar = CookieJar.NO_COOKIES
 
 		override val httpClient: OkHttpClient = OkHttpClient.Builder()
-			.addInterceptor(AstraInterceptor(requestedUrls))
+			.addInterceptor(AstraInterceptor(requestedUrls, details))
 			.build()
 
 		override fun getConfig(source: MangaSource): MangaSourceConfig = SourceConfigMock()
@@ -101,6 +116,7 @@ internal class AstraMangaTest {
 
 	private class AstraInterceptor(
 		private val requestedUrls: MutableList<String>,
+		private val details: String,
 	) : Interceptor {
 
 		override fun intercept(chain: Interceptor.Chain): Response {
@@ -117,7 +133,7 @@ internal class AstraMangaTest {
 					assertEquals("action", url.queryParameter("genres"))
 					LIST_JSON
 				}
-				"/api/v1/titles/demo-astra-title" -> DETAILS_JSON
+				"/api/v1/titles/demo-astra-title" -> details
 				"/api/v1/titles/101/branches" -> BRANCHES_JSON
 				"/api/v1/branches/201/chapters" -> CHAPTERS_JSON
 				"/api/v1/chapters/302/pages" -> PAGES_JSON
@@ -142,7 +158,8 @@ internal class AstraMangaTest {
 						{
 							"id": 101,
 							"slug": "demo-astra-title",
-							"name": "Demo Astra Title"
+							"name": "Demo Astra Title",
+							"cover_image": "titles/101/cover.webp"
 						}
 					]
 				}
@@ -156,6 +173,7 @@ internal class AstraMangaTest {
 					"slug": "demo-astra-title",
 					"name": "Demo Astra Title",
 					"description": "Detailed synopsis",
+					"cover_image": "/media/titles/101/updated.jpg",
 					"status": "ongoing",
 					"genres": [
 						{"name": "Action", "slug": "action"},
