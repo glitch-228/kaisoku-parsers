@@ -1,0 +1,42 @@
+// Build-only tooling; normal builds need no signing key and never contact a repository.
+def apiOutput = layout.buildDirectory.dir('generated/nativeParserApi/main')
+def parserTool = file('bundle/native_parsers.py')
+def runParserTool = { List arguments ->
+    def execution = providers.exec { commandLine arguments }
+    def output = execution.standardOutput.asText.get()
+    def errors = execution.standardError.asText.get()
+    if (!output.isBlank()) logger.lifecycle(output.trim())
+    if (!errors.isBlank()) logger.lifecycle(errors.trim())
+    execution.result.get().assertNormalExitValue()
+}
+tasks.register('generateNativeParserApi') {
+    inputs.files(fileTree('src/main/kotlin'), file('gradle/libs.versions.toml'), file('build.gradle.kts'), file('native-bundle.gradle'), parserTool)
+    outputs.dir(apiOutput)
+    doLast {
+        runParserTool(['python3', parserTool.toString(), 'generate-api', '--out', apiOutput.get().asFile.toString()])
+    }
+}
+tasks.named('compileKotlin').configure { dependsOn 'generateNativeParserApi' }
+tasks.matching { it.name == 'kspKotlin' }.configureEach { dependsOn 'generateNativeParserApi' }
+['dumpNativeParserApi': 'dump-abi', 'checkNativeParserApi': 'check-abi', 'nativeParserBundle': 'bundle'].each { name, action ->
+    tasks.register(name) {
+        dependsOn 'classes'
+        group = action == 'bundle' ? 'distribution' : 'verification'
+        doLast {
+            def arguments = ['python3', parserTool.toString(), action]
+            if (action == 'bundle') {
+                def sdk = providers.environmentVariable('ANDROID_HOME').orElse(providers.environmentVariable('ANDROID_SDK_ROOT')).getOrElse('/opt/android-sdk')
+                arguments += ['--sdk', sdk, '--classpath', configurations.runtimeClasspath.asPath]
+                ['key': 'nativeParserKeyFile', 'repository': 'nativeParserRepository', 'version': 'nativeParserVersion',
+                 'manifest-url': 'nativeParserManifestUrl', 'archive-url': 'nativeParserArchiveUrl'].each { flag, property ->
+                    if (!providers.gradleProperty(property).isPresent()) throw new GradleException('Missing -P' + property)
+                    arguments += ['--' + flag, providers.gradleProperty(property).get()]
+                }
+            }
+            if (action == 'bundle' && providers.gradleProperty('nativeParserSources').isPresent()) {
+                arguments += ['--sources', providers.gradleProperty('nativeParserSources').get()]
+            }
+            runParserTool(arguments)
+        }
+    }
+}

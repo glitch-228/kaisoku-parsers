@@ -20,7 +20,7 @@ public abstract class MangaLoaderContext {
 
 	public abstract val cookieJar: CookieJar
 
-	public fun newParserInstance(source: MangaParserSource): MangaParser = source.newParser(this)
+	public open fun newParserInstance(source: MangaParserSource): MangaParser = source.newParser(this)
 
 	public open fun newParserInstance(source: MangaSource): MangaParser {
 		require(source is MangaParserSource) { "Unsupported parser source: ${source.name}" }

@@ -46,6 +46,7 @@ kotlin {
     jvmToolchain(17)
     explicitApiWarning()
     sourceSets["main"].kotlin.srcDirs("build/generated/ksp/main/kotlin")
+    sourceSets["main"].kotlin.srcDir("build/generated/nativeParserApi/main")
 }
 
 publishing {
@@ -76,3 +77,5 @@ dependencies {
 }
 
 tasks.register<ReportGenerateTask>("generateTestsReport")
+
+apply(from = "native-bundle.gradle")
