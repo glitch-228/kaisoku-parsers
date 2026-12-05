@@ -89,7 +89,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: python3 bundle/source_release_gate.py --tag "$RELEASE_TAG" --prepare-manual build/androidAcceptance/acceptance.json
-      - name: Sign and publish assets, then advance feed
+      - name: Publish when CI signing is configured
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -97,7 +97,10 @@ jobs:
           ACCEPTANCE_MODE: ${{ steps.acceptance.outputs.mode }}
         run: |
           python3 - <<'PYCODE'
-          import os,pathlib,subprocess
+          import os,pathlib,subprocess,sys
+          if not os.environ['SOURCE_MODULE_SIGNING_KEY'].strip():
+              print('Checks complete. CI signing is not configured; no release or feed was published.')
+              sys.exit(0)
           key=pathlib.Path(os.environ['RUNNER_TEMP'])/'source-publisher.pem'
           try:
               key.write_text(os.environ['SOURCE_MODULE_SIGNING_KEY']);key.chmod(0o600)
