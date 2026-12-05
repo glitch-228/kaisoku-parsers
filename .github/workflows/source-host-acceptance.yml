@@ -1,0 +1,76 @@
+name: Source update Android host acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      fixture_release:
+        description: Unpublished validation release tag
+        required: true
+        type: string
+      fixture_sha256:
+        description: Reviewed fixture archive SHA256
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-host-acceptance
+  cancel-in-progress: false
+
+jobs:
+  android:
+    if: github.repository == 'glitch-228/kaisoku-parsers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch frozen lab inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIXTURE_RELEASE: ${{ inputs.fixture_release }}
+          FIXTURE_SHA256: ${{ inputs.fixture_sha256 }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,re,subprocess,pathlib
+          tag=os.environ['FIXTURE_RELEASE'];digest=os.environ['FIXTURE_SHA256']
+          assert re.fullmatch(r'v2-android-acceptance-[0-9]{8}(?:\.[0-9]+)?',tag)
+          assert re.fullmatch(r'[0-9a-f]{64}',digest)
+          subprocess.run(['gh','release','download',tag,'--repo','glitch-228/kaisoku-parsers','--pattern','android-acceptance-input.zip','--dir',os.environ['RUNNER_TEMP']],check=True)
+          PYCODE
+      - name: Install Android lab tools
+        run: |
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-26;google_apis;x86_64'
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Execute host and SDK acceptance on Android
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/host-avd
+          FIXTURE_SHA256: ${{ inputs.fixture_sha256 }}
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name source-host --package 'system-images;android-26;google_apis;x86_64' --force
+          "$ANDROID_HOME/emulator/emulator" -avd source-host -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 -cores 2 -port 5574 > "$RUNNER_TEMP/host-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb -s emulator-5574 wait-for-device
+          timeout 300 adb -s emulator-5574 shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+          python3 bundle/android_host_acceptance.py --sdk "$ANDROID_HOME" --serial emulator-5574 --archive "$RUNNER_TEMP/android-acceptance-input.zip" --sha256 "$FIXTURE_SHA256" --out build/hostAcceptance
+      - name: Save lab diagnostics
+        if: always()
+        run: |
+          mkdir -p build/hostAcceptance
+          cp "$RUNNER_TEMP/host-emulator.log" build/hostAcceptance/ 2>/dev/null || true
+          adb -s emulator-5574 logcat -d -b crash > build/hostAcceptance/crashes.txt 2>&1 || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: source-host-acceptance
+          path: |
+            build/hostAcceptance/*.json
+            build/hostAcceptance/*.txt
+            build/hostAcceptance/*.log
+          retention-days: 14
