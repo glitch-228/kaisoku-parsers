@@ -17,6 +17,8 @@ import org.koitharu.kotatsu.parsers.MangaLoaderContextMock
 import org.koitharu.kotatsu.parsers.SourceConfigMock
 import org.koitharu.kotatsu.parsers.bitmap.Bitmap
 import org.koitharu.kotatsu.parsers.config.MangaSourceConfig
+import org.koitharu.kotatsu.parsers.config.ConfigKey
+import org.koitharu.kotatsu.parsers.exception.ParseException
 import org.koitharu.kotatsu.parsers.model.MangaChapter
 import org.koitharu.kotatsu.parsers.model.MangaListFilter
 import org.koitharu.kotatsu.parsers.model.SortOrder
@@ -94,14 +96,65 @@ internal class DesuMeParserTest {
         assertTrue(context.requestedUrls.any { it.endsWith("/api/manga/1883/chapters/691212") })
     }
 
-    private class DesuContext : MangaLoaderContext() {
+    @Test
+    fun `retired built-in domains use the current host without changing identities`() = runTest {
+        for (domain in listOf("desu.work", "desu.city", "x.desu.city", "desu.store", "desu.win")) {
+            val context = DesuContext(domain)
+            val parser = DesuMeParser(context)
+            val title = parser.getList(0, SortOrder.UPDATED, MangaListFilter()).single()
+            assertEquals(parser.generateUid(6294L), title.id)
+            assertEquals("/manga/homeless.6294/", title.url)
+            val details = parser.getDetails(title.copy(url = "https://$domain/manga/homeless.6294/"))
+            assertEquals(title.id, details.id)
+            assertEquals("https://desu.uno/", parser.getRequestHeaders()["Referer"])
+            assertTrue(context.requestedUrls.all { it.startsWith("https://desu.uno/") })
+            // Normalization is a request policy, never a settings mutation.
+            assertEquals(domain, parser.domain)
+        }
+    }
+
+    @Test
+    fun `custom domain remains authoritative`() = runTest {
+        val context = DesuContext("custom.example")
+        val parser = DesuMeParser(context)
+        parser.getList(0, SortOrder.UPDATED, MangaListFilter(query = "Homeless"))
+        assertTrue(context.requestedUrls.single().startsWith("https://custom.example/manga/search/"))
+        assertEquals("https://custom.example/", parser.getRequestHeaders()["Referer"])
+    }
+
+    @Test
+    fun `unknown or parked pages cannot be reported as genuine empty results`() = runTest {
+        for (query in listOf<String?>(null, "Homeless")) {
+            val path = if (query == null) "/manga/" else "/manga/search/"
+            val context = DesuContext(htmlOverrides = mapOf(path to "<title>desu.work</title>Domain for sale"))
+            val error = runCatching {
+                DesuMeParser(context).getList(0, SortOrder.UPDATED, MangaListFilter(query = query))
+            }.exceptionOrNull()
+            assertTrue(error is ParseException, "Unknown layout should fail: $error")
+        }
+    }
+
+    @Test
+    fun `recognized empty results remain empty without extra requests`() = runTest {
+        for (html in listOf("<div class='AniMangaSearchEmpty'>Ничего не найдено.</div>",
+            "<table id='acpQuickSearch'><tr><th>Аниме</th></tr></table>")) {
+            val context = DesuContext(htmlOverrides = mapOf("/manga/search/" to html))
+            assertTrue(DesuMeParser(context).getList(0, SortOrder.UPDATED, MangaListFilter(query = "missing")).isEmpty())
+            assertEquals(1, context.requestedUrls.size)
+        }
+    }
+
+    private class DesuContext(
+        private val domain: String? = null,
+        htmlOverrides: Map<String, String> = emptyMap(),
+    ) : MangaLoaderContext() {
 
         val requestedUrls = mutableListOf<String>()
 
         override val cookieJar: CookieJar = CookieJar.NO_COOKIES
 
         override val httpClient: OkHttpClient = OkHttpClient.Builder()
-            .addInterceptor(DesuInterceptor(requestedUrls))
+            .addInterceptor(DesuInterceptor(requestedUrls, htmlOverrides))
             .build()
 
         @Deprecated("Provide a base url")
@@ -109,7 +162,11 @@ internal class DesuMeParserTest {
 
         override suspend fun evaluateJs(baseUrl: String, script: String, timeout: Long): String? = null
 
-        override fun getConfig(source: MangaSource): MangaSourceConfig = SourceConfigMock()
+        override fun getConfig(source: MangaSource): MangaSourceConfig = object : MangaSourceConfig {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T> get(key: ConfigKey<T>): T =
+                if (key is ConfigKey.Domain && domain != null) domain as T else key.defaultValue
+        }
 
         override fun getDefaultUserAgent(): String = "test-agent"
 
@@ -124,13 +181,15 @@ internal class DesuMeParserTest {
 
     private class DesuInterceptor(
         private val requestedUrls: MutableList<String>,
+        private val htmlOverrides: Map<String, String>,
     ) : Interceptor {
 
         override fun intercept(chain: Interceptor.Chain): Response {
             val request = chain.request()
             val url = request.url
             requestedUrls += url.toString()
-            val body = when (url.encodedPath) {
+            val body = htmlOverrides[url.encodedPath] ?: when (url.encodedPath) {
+                "/manga/" -> CATALOGUE_HTML
                 "/manga/search/" -> SEARCH_HTML
                 "/manga/homeless.6294/" -> DETAILS_HTML
                 "/manga/iron-ladies.1883/vol11/ch510/rus" -> CHAPTER_HTML
@@ -148,6 +207,14 @@ internal class DesuMeParserTest {
     }
 
     private companion object {
+        private const val CATALOGUE_HTML = """
+            <base href="https://desu.uno/">
+            <div id="animeFilter"><ul class="catalog-genres"></ul></div>
+            <ul class="animeList"><li class="memberListItem">
+            <a class="animeTitle" href="manga/homeless.6294/">Homeless</a>
+            <div class="dimmed oTitle"><span itemprop="title">Бездомный</span></div>
+            </li></ul>
+        """
         // Reduced from live desu.uno responses, 2026-09-15.
         private const val SEARCH_HTML = """
             <base href="https://desu.uno/">

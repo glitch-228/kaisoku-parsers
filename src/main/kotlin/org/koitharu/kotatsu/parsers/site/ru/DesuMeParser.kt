@@ -4,6 +4,7 @@ import androidx.collection.ArrayMap
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Document
@@ -27,12 +28,23 @@ internal class DesuMeParser(context: MangaLoaderContext) :
     override val configKeyDomain = ConfigKey.Domain(
         "desu.uno",
         "x.desu.city",
-        "" +
-            "desu.city",
+        "desu.city",
         "desu.work",
         "desu.store",
         "desu.win",
     )
+
+    // Retired built-in mirrors include a parked domain returning HTTP200 without manga content.
+    // Keep saved configuration and numeric work identities; custom domains remain authoritative.
+    private val siteDomain: String
+        get() = if (domain.lowercase(Locale.ROOT) in RETIRED_DOMAINS) CURRENT_DOMAIN else domain
+
+    private fun sourceUrl(value: String): String {
+        val absolute = value.toAbsoluteUrl(siteDomain).toHttpUrlOrNull()
+        return if (absolute != null && absolute.host in RETIRED_DOMAINS) {
+            absolute.newBuilder().scheme("https").host(CURRENT_DOMAIN).build().toString()
+        } else value.toAbsoluteUrl(siteDomain)
+    }
 
     override val availableSortOrders: Set<SortOrder> = EnumSet.of(
         SortOrder.UPDATED,
@@ -53,6 +65,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
 
     override fun getRequestHeaders(): Headers = Headers.Builder()
         .add("User-Agent", UserAgents.KOTATSU)
+        .add("Referer", "https://$siteDomain/")
         .build()
 
     private val tagsCache = suspendLazy(initializer = ::fetchTags)
@@ -63,12 +76,12 @@ internal class DesuMeParser(context: MangaLoaderContext) :
             if (page != searchPaginator.firstPage) {
                 return emptyList()
             }
-            val url = "https://$domain/manga/search/".toHttpUrl().newBuilder()
+            val url = "https://$siteDomain/manga/search/".toHttpUrl().newBuilder()
                 .addQueryParameter("q", query)
                 .build()
             return parseSearch(webClient.httpGet(url).parseHtml())
         }
-        val url = "https://$domain/manga/".toHttpUrl().newBuilder().apply {
+        val url = "https://$siteDomain/manga/".toHttpUrl().newBuilder().apply {
             if (page != paginator.firstPage) {
                 addQueryParameter("page", page.toString())
             }
@@ -84,11 +97,11 @@ internal class DesuMeParser(context: MangaLoaderContext) :
 
     override suspend fun getDetails(manga: Manga): Manga {
         val storedUrl = manga.url.findGroupValue(LEGACY_MANGA_URL_REGEX)?.let { "/manga/$it/" } ?: manga.url
-        val doc = webClient.httpGet(storedUrl.toAbsoluteUrl(domain)).parseHtml()
+        val doc = webClient.httpGet(sourceUrl(storedUrl)).parseHtml()
         val publicUrl = doc.selectFirst("#animeView > link[itemprop=url]")
-            ?.attrAsAbsoluteUrlOrNull("href") ?: storedUrl.toAbsoluteUrl(domain)
+            ?.attrAsAbsoluteUrlOrNull("href") ?: sourceUrl(storedUrl)
         return manga.copy(
-            url = publicUrl.toRelativeUrl(domain),
+            url = publicUrl.toRelativeUrl(siteDomain),
             publicUrl = publicUrl,
             coverUrl = doc.selectFirst(".c-poster img[itemprop=image]")?.src() ?: manga.coverUrl,
             largeCoverUrl = doc.selectFirst(".c-poster img[itemprop=image]")?.src() ?: manga.largeCoverUrl,
@@ -100,7 +113,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
             description = doc.selectFirst("#description .russian")?.textOrNull(),
             chapters = doc.select(".chlist > li").mapChapters(reversed = true) { _, item ->
                 val link = item.selectFirst("h4 > a[href]") ?: return@mapChapters null
-                val url = link.attrAsAbsoluteUrl("href").toRelativeUrl(domain)
+                val url = link.attrAsAbsoluteUrl("href").toRelativeUrl(siteDomain)
                 MangaChapter(
                     id = item.selectFirst("[data-chapters_id]")?.attr("data-chapters_id")
                         ?.toLongOrNull()?.let(::generateUid) ?: generateUid(url),
@@ -118,7 +131,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
     }
 
     override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
-        val fullUrl = chapter.url.toAbsoluteUrl(domain)
+        val fullUrl = sourceUrl(chapter.url)
         val script = webClient.httpGet(fullUrl).parseHtml().select("script").firstNotNullOfOrNull { element ->
             element.data().takeIf { "window.MangaReader" in it }
         } ?: throw ParseException("Reader configuration not found", fullUrl)
@@ -126,7 +139,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
             ?: throw ParseException("Invalid reader configuration", fullUrl)
         val apiBaseUrl = config.getString("apiBaseUrl")
         val chapterId = config.getJSONObject("chapter").getLong("id")
-        val payloadUrl = concatUrl("https://$domain", "$apiBaseUrl/chapters/$chapterId")
+        val payloadUrl = concatUrl("https://$siteDomain", "$apiBaseUrl/chapters/$chapterId")
         val payload = webClient.httpGet(payloadUrl).parseJson()
             .getJSONObject("chapter")
             .getJSONArray("pages")
@@ -142,7 +155,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
     }
 
     override suspend fun resolveLink(resolver: LinkResolver, link: HttpUrl): Manga? {
-        val doc = webClient.httpGet(link).parseHtml()
+        val doc = webClient.httpGet(sourceUrl(link.toString())).parseHtml()
         val publicUrl = doc.selectFirst("#animeView > link[itemprop=url]")
             ?.attrAsAbsoluteUrlOrNull("href") ?: return null
         val mangaId = publicUrl.findGroupValue(MANGA_ID_REGEX)?.toLongOrNull() ?: return null
@@ -150,17 +163,18 @@ internal class DesuMeParser(context: MangaLoaderContext) :
         return resolver.resolveManga(
             this,
             id = generateUid(mangaId),
-            url = publicUrl.toRelativeUrl(domain),
+            url = publicUrl.toRelativeUrl(siteDomain),
             title = title,
         )
     }
 
     private suspend fun parseCatalog(doc: Document): List<Manga> {
         val tagsMap = tagsCache.getOrNull()
-        return doc.select(".animeList .memberListItem").mapNotNull { item ->
+        val root = doc.selectFirstOrThrow(".animeList")
+        return root.select(".memberListItem").mapNotNull { item ->
             val link = item.selectFirst("a.animeTitle[href]") ?: return@mapNotNull null
             val publicUrl = link.attrAsAbsoluteUrl("href")
-            val url = publicUrl.toRelativeUrl(domain)
+            val url = publicUrl.toRelativeUrl(siteDomain)
             val mangaId = url.findGroupValue(MANGA_ID_REGEX)?.toLongOrNull() ?: return@mapNotNull null
             val originalTitle = link.text()
             val title = item.selectFirst(".dimmed.oTitle [itemprop=title]")?.text().orEmpty()
@@ -172,7 +186,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
                 title = title,
                 altTitles = setOfNotNull(originalTitle.takeIf { it != title }),
                 coverUrl = item.selectFirst("a.avatar .img")?.styleValueOrNull("background-image")
-                    ?.cssUrl()?.trim('\'', '"')?.toAbsoluteUrl(domain),
+                    ?.cssUrl()?.trim('\'', '"')?.toAbsoluteUrl(siteDomain),
                 state = null,
                 rating = item.info("Рейтинг")?.toFloatOrNull()?.div(10f) ?: RATING_UNKNOWN,
                 id = generateUid(mangaId),
@@ -190,7 +204,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
         if (cards.isNotEmpty()) {
             return cards.mapNotNull { link ->
                 val publicUrl = link.attrAsAbsoluteUrl("href")
-                val url = publicUrl.toRelativeUrl(domain)
+                val url = publicUrl.toRelativeUrl(siteDomain)
                 val mangaId = url.findGroupValue(MANGA_ID_REGEX)?.toLongOrNull() ?: return@mapNotNull null
                 val title = link.selectFirst(".AniMangaSearchCard__title")?.textOrNull() ?: return@mapNotNull null
                 Manga(
@@ -209,12 +223,15 @@ internal class DesuMeParser(context: MangaLoaderContext) :
                 )
             }
         }
-        val row = doc.select("#acpQuickSearch tr").firstOrNull {
+        if (doc.selectFirst(".AniMangaSearchEmpty") != null) return emptyList()
+        val legacyRoot = doc.selectFirst("#acpQuickSearch")
+            ?: throw ParseException("Search results root not found", doc.location())
+        val row = legacyRoot.select("tr").firstOrNull {
             it.selectFirst("th")?.text() == "Манга"
         } ?: return emptyList()
         return row.select("td li > a[href]").mapNotNull { link ->
             val publicUrl = link.attrAsAbsoluteUrl("href")
-            val url = publicUrl.toRelativeUrl(domain)
+            val url = publicUrl.toRelativeUrl(siteDomain)
             val mangaId = url.findGroupValue(MANGA_ID_REGEX)?.toLongOrNull() ?: return@mapNotNull null
             val originalTitle = link.selectFirst(".itemTitle")?.text().orEmpty()
             val title = link.selectFirst(".itemSubTitle")?.text().orEmpty().ifBlank { originalTitle }
@@ -285,7 +302,7 @@ internal class DesuMeParser(context: MangaLoaderContext) :
     }
 
     private suspend fun fetchTags(): Map<String, MangaTag> {
-        val doc = webClient.httpGet("https://$domain/manga/").parseHtml()
+        val doc = webClient.httpGet("https://$siteDomain/manga/").parseHtml()
         val root = doc.body().requireElementById("animeFilter")
             .selectFirstOrThrow(".catalog-genres")
         val li = root.select("li")
@@ -311,6 +328,8 @@ internal class DesuMeParser(context: MangaLoaderContext) :
     }
 
     private companion object {
+        const val CURRENT_DOMAIN = "desu.uno"
+        val RETIRED_DOMAINS = setOf("x.desu.city", "desu.city", "desu.work", "desu.store", "desu.win")
         val MANGA_ID_REGEX = Regex("""\.(\d+)/?$""")
         val LEGACY_MANGA_URL_REGEX = Regex("""/manga/api/(\d+)/?$""")
         val VOLUME_REGEX = Regex("""/vol(\d+)/""")
