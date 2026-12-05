@@ -15,6 +15,7 @@ import okhttp3.internal.closeQuietly
 import okio.IOException
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import org.jsoup.nodes.Element
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaParserAuthProvider
@@ -47,6 +48,9 @@ internal abstract class GroupleParser(
 
     @Volatile
     private var cachedPagesServer: String? = null
+
+    @Volatile
+    private var catalogueSearchDomain: String? = null
 
     override val userAgentKey = ConfigKey.UserAgent(
         "Mozilla/5.0 (X11; U; UNICOS lcLinux; en-US) Gecko/20140730 (KHTML, like Gecko, Safari/419.3) Arora/0.8.0",
@@ -110,28 +114,55 @@ internal abstract class GroupleParser(
         val domain = domain
         // A user tag (the "#" ones on a title's page) is not a genre: the advanced search cannot take it, its own page can
         val userTag = filter.tags.singleOrNull()?.takeIf { it.isUserTag() }
-        val root = if (filter.isEmpty()) {
-            webClient.httpGet(
-                "https://$domain/list?sortType=${
-                    getSortKey(order)
-                }&offset=${offset upBy PAGE_SIZE}",
-            ).parseHtml().body().let { doc -> (doc.getElementById("mangaBox") ?: doc.getElementById("mangaResults")) }
-        } else if (userTag != null && filter.copy(tags = emptySet()).isEmpty()) {
-            webClient.httpGet(
-                "https://$domain/list/tag/${userTag.key}?sortType=${getSortKey(order)}&offset=${offset upBy PAGE_SIZE}",
-            ).parseHtml().body().let { doc -> (doc.getElementById("mangaBox") ?: doc.getElementById("mangaResults")) }
+        val tagOnly = userTag != null && filter.copy(tags = emptySet()).isEmpty()
+        var rememberSearchDomain = false
+        val root = if (filter.isEmpty() && catalogueSearchDomain == domain) {
+            advancedSearch(offset, order, filter, catalogueSort = true).parseHtml()
+        } else if (filter.isEmpty() || tagOnly) {
+            val path = if (tagOnly) "/list/tag/${userTag!!.key}" else "/list"
+            val document = webClient.httpGet(
+                "https://$domain$path?sortType=${getSortKey(order)}&offset=${offset upBy PAGE_SIZE}",
+            ).parseHtml()
+            val body = document.body()
+            body.getElementById("mangaBox") ?: body.getElementById("mangaResults") ?: run {
+                if (body.getElementById("catalog-grid") == null) {
+                    body.parseFailed("Catalogue container not found")
+                }
+                // New catalogues are rendered by JavaScript, but their existing search endpoint still serves tiles.
+                val tagId = if (tagOnly) document.catalogueTagId() else null
+                rememberSearchDomain = !tagOnly
+                advancedSearch(
+                    offset, order, filter.copy(tags = emptySet()), catalogueSort = true, elementId = tagId,
+                ).parseHtml()
+            }
         } else {
             advancedSearch(offset, order, filter).parseHtml()
         }
-        checkNotNull(root) { "Root not found" }
         val tiles = root.selectFirst("div.tiles.row")
-        if (tiles == null) {
+        val result = if (tiles == null) {
             if (root.getElementsContainingOwnText(NOTHING_FOUND).isNotEmpty()) {
-                return emptyList()
+                emptyList()
+            } else {
+                root.parseFailed("No tiles found")
             }
-            root.parseFailed("No tiles found")
+        } else {
+            tiles.select("div.tile").mapNotNull(::parseManga)
         }
-        return tiles.select("div.tile").mapNotNull(::parseManga)
+        if (rememberSearchDomain) catalogueSearchDomain = domain
+        return result
+    }
+
+    private fun Element.catalogueTagId(): String {
+        for (script in select("script")) {
+            val data = script.data()
+            val assignment = INITIAL_ELEMENT_REGEX.find(data) ?: continue
+            val element = runCatching { JSONTokener(data.substring(assignment.range.last + 1)).nextValue() }
+                .getOrNull() as? JSONObject ?: continue
+            if (element.optString("dataKey") == "tag" && !element.optBoolean("excluded")) {
+                element.optString("id").takeIf { ELEMENT_ID_REGEX.matches(it) }?.let { return it }
+            }
+        }
+        parseFailed("Catalogue tag metadata not found")
     }
 
     override suspend fun getDetails(manga: Manga): Manga {
@@ -524,7 +555,13 @@ internal abstract class GroupleParser(
         else -> "rate"
     }
 
-    private suspend fun advancedSearch(offset: Int, order: SortOrder, filter: MangaListFilter): Response {
+    private suspend fun advancedSearch(
+        offset: Int,
+        order: SortOrder,
+        filter: MangaListFilter,
+        catalogueSort: Boolean = false,
+        elementId: String? = null,
+    ): Response {
         require(filter.tags.none { it.isUserTag() } && filter.tagsExclude.none { it.isUserTag() }) {
             "Tags marked with # can only be used on their own"
         }
@@ -538,7 +575,8 @@ internal abstract class GroupleParser(
             .addPathSegment("search")
             .addPathSegment("advancedResults")
         url.addQueryParameter("q", filter.query)
-        url.addQueryParameter("offset", offset.toString())
+        url.addQueryParameter("offset", (if (catalogueSort) offset upBy PAGE_SIZE else offset).toString())
+        elementId?.let { url.addQueryParameter("el_$it", "in") }
         filter.tags.forEach { tag ->
             val tagId = requireNotNull(tagsMap?.get(tag.title.lowercase())) { "Tag ${tag.title} not found" }
             url.addQueryParameter(tagId, "in")
@@ -557,14 +595,18 @@ internal abstract class GroupleParser(
         )
         url.addQueryParameter(
             "sortType",
-            when (order) {
-                SortOrder.RATING -> "USER_RATING"
-                SortOrder.ALPHABETICAL -> "NAME"
-                SortOrder.ADDED -> "YEAR"
-                SortOrder.POPULARITY -> "POPULARITY"
-                SortOrder.NEWEST -> "DATE_CREATE"
-                SortOrder.UPDATED -> "DATE_UPDATE"
-                else -> "RATING"
+            when {
+                catalogueSort && order == SortOrder.POPULARITY -> "RATING"
+                catalogueSort && order == SortOrder.ADDED -> "DATE_CREATE"
+                else -> when (order) {
+                    SortOrder.RATING -> "USER_RATING"
+                    SortOrder.ALPHABETICAL -> "NAME"
+                    SortOrder.ADDED -> "YEAR"
+                    SortOrder.POPULARITY -> "POPULARITY"
+                    SortOrder.NEWEST -> "DATE_CREATE"
+                    SortOrder.UPDATED -> "DATE_UPDATE"
+                    else -> "RATING"
+                }
             },
         )
         filter.states.forEach { state ->
@@ -813,6 +855,8 @@ internal abstract class GroupleParser(
     private fun hasAuthCookie() = context.cookieJar.getCookies(domain).any { it.name == "gwt" }
 
     private companion object {
+        private val INITIAL_ELEMENT_REGEX = Regex("""window\.__INITIAL_ELEMENT\s*=\s*""")
+        private val ELEMENT_ID_REGEX = Regex("[0-9]+")
         private val HREF_VOLUME_REGEX = Regex("""/vol(\d+)/""", RegexOption.IGNORE_CASE)
         private val HREF_CHAPTER_NUMBER_REGEX = Regex("""/vol\d+/([0-9]+(?:[.,]\d+)?)""", RegexOption.IGNORE_CASE)
         private val TITLE_CHAPTER_NUMBER_REGEX = Regex("""([0-9]+(?:[.,]\d+)?)\s*$""")
