@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "mode": "manual-beta-test",
+  "status": "pending-user-verification",
+  "tag": "parsers-v2-20261205.1",
+  "contract": "kaisoku-module-v2:27f92cb5b540446b6a661f2762118b7cd2e486bea76b508314b78488682b4cc5",
+  "host": {
+    "repository": "glitch-228/Kaisoku",
+    "tag": "v9.8.7-beta9",
+    "commit": "db6a6c445c5278f393d4b43f21c48e8b99ab3664",
+    "code": 2093,
+    "asset": "kaisoku-v9.8.7-beta9-2093-installable.apk",
+    "sha256": "ad8c94c883ab80e742877d79abb3a19dcc14551027465d44cea744ef17e788d9"
+  }
+}

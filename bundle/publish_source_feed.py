@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign a reviewed, Android-tested release and advance the official feed after immutable assets exist."""
+"""Sign a reviewed release and advance the official feed after immutable assets exist."""
 import argparse
 import base64
 import hashlib
@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import urllib.request
 import source_modules
+import source_release_gate
 
 ROOT=Path(__file__).resolve().parents[1]
 REPOSITORY='glitch-228/kaisoku-parsers'
@@ -27,14 +28,21 @@ def publish(args):
     assert commit==git('rev-parse','HEAD'),'Checkout the reviewed release tag first'
     subprocess.run(['git','merge-base','--is-ancestor',commit,'origin/master'],cwd=ROOT,check=True)
     contract=source_modules.contract()
-    host=json.loads((ROOT/'api/source-update-android-host.json').read_text())
-    assert host['status']=='complete' and host['execution']=='Android ART' and host['contract']==contract
-    assert all(host['checks'][name] for name in ['newMangaId','newNovelId','restart','healthyRollback','protectionPolicy','extensionIsolation','identityRoundTrip'])
+    manual = getattr(args, 'manual_beta_rollout', False)
+    if manual:
+        gate = source_release_gate.manual_rollout(args.tag, contract, ROOT)
+    else:
+        source_release_gate.android_host(contract, ROOT)
     date,sequence=re.fullmatch(r'parsers-v2-([0-9]{8})\.([0-9]+)',args.tag).groups()
     assert int(sequence)<100
     version=int(date)*100+int(sequence)
     acceptance=json.loads(args.acceptance.read_text())
-    assert acceptance['status']=='complete' and acceptance['execution']=='Android ART','Execute Android acceptance before publishing'
+    if manual:
+        assert acceptance['status']=='pending-user-verification' and acceptance['execution']=='Manual Beta rollout'
+        assert acceptance['tag']==args.tag and acceptance['contract']==contract
+        assert acceptance['host_sha256']==gate['host']['sha256']
+    else:
+        assert acceptance['status']=='complete' and acceptance['execution']=='Android ART','Execute Android acceptance before publishing'
     roles=['sources','protection'];outputs={}
     for role in roles:
         folder=args.modules/role;manifest=folder/'manifest.json'
@@ -66,6 +74,16 @@ def publish(args):
     if args.dry_run:
         print(json.dumps(dict(commit=commit,tag=args.tag,versions={role:output[1]['version'] for role,output in outputs.items()})))
         return
+    if manual:
+        host=gate['host']
+        release=json.loads(gh('api','repos/'+host['repository']+'/releases/tags/'+host['tag']))
+        assert not release['draft'] and release['prerelease'] and release['tag_name']==host['tag']
+        asset=next(item for item in release['assets'] if item['name']==host['asset'])
+        assert asset['state']=='uploaded' and asset['digest']=='sha256:'+host['sha256']
+        ref=json.loads(gh('api','repos/'+host['repository']+'/git/ref/tags/'+host['tag']))['object']
+        while ref['type']=='tag':
+            ref=json.loads(gh('api','repos/'+host['repository']+'/git/tags/'+ref['sha']))['object']
+        assert ref['type']=='commit' and ref['sha']==host['commit'], 'Manual rollout host tag changed'
     with tempfile.TemporaryDirectory(prefix='kaisoku-feed-') as name:
         directory=Path(name)
         subprocess.run(['git','init','-q',str(directory)],check=True)
@@ -121,4 +139,5 @@ if __name__=='__main__':
     p.add_argument('--tag',required=True);p.add_argument('--key',type=Path,required=True)
     p.add_argument('--modules',type=Path,default=ROOT/'build/sourceModules')
     p.add_argument('--acceptance',type=Path,required=True);p.add_argument('--dry-run',action='store_true')
+    p.add_argument('--manual-beta-rollout',action='store_true',help='Use only the exact reviewed manual Beta rollout; does not claim Android acceptance')
     publish(p.parse_args())

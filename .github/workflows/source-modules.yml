@@ -27,26 +27,31 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Validate reviewed tag and initial host acceptance
+      - name: Validate reviewed tag and acceptance mode
+        id: acceptance
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           python3 - <<'PYCODE'
-          import os,re,json
-          from pathlib import Path
+          import os,re,sys
+          sys.path.insert(0,'bundle')
+          import source_modules,source_release_gate
           tag=os.environ['RELEASE_TAG']
           assert re.fullmatch(r'parsers-v2-[0-9]{8}\.[0-9]+',tag)
-          gate=json.loads(Path('api/source-update-android-host.json').read_text())
-          assert gate['status']=='complete' and gate['execution']=='Android ART'
-          assert all(gate['checks'][name] for name in ['newMangaId','newNovelId','restart','healthyRollback','protectionPolicy','extensionIsolation','identityRoundTrip'])
+          mode=source_release_gate.select_mode(tag,source_modules.contract())
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:output.write('mode='+mode+'\n')
           PYCODE
           git merge-base --is-ancestor HEAD origin/master
       - name: Check delivery boundaries
         run: python3 -m unittest discover -s bundle -p 'test_*.py' -v
-      - name: Install Android lab tools
+      - name: Install Android build tools
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-36' 'build-tools;36.1.0' 'platform-tools' 'emulator' 'system-images;android-26;google_apis;x86_64'
+          sdkmanager 'platforms;android-36' 'build-tools;36.1.0' 'platform-tools'
+      - name: Install Android lab tools
+        if: steps.acceptance.outputs.mode == 'android'
+        run: |
+          sdkmanager 'emulator' 'system-images;android-26;google_apis;x86_64'
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
       - name: Test and package unsigned rehearsal
@@ -66,14 +71,8 @@ jobs:
               'nativeSourceModuleBundle','nativeProtectionModuleBundle','--no-daemon','--no-parallel','--max-workers=2',
               '-PmoduleKeyFile='+str(key),'-PmoduleVersion='+version,'-PmoduleReleaseTag='+tag],check=True)
           PYCODE
-          python3 - <<'PYCODE'
-          import json,sys
-          sys.path.insert(0,'bundle')
-          import source_modules
-          gate=json.load(open('api/source-update-android-host.json'))
-          assert gate['contract']==source_modules.contract(),'Initial app acceptance is for a different SDK'
-          PYCODE
       - name: Exercise actual Android module loading
+        if: steps.acceptance.outputs.mode == 'android'
         env:
           ANDROID_AVD_HOME: ${{ runner.temp }}/module-avd
         run: |
@@ -85,11 +84,17 @@ jobs:
           timeout 300 adb -s emulator-5588 wait-for-device
           timeout 300 adb -s emulator-5588 shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
           python3 bundle/android_check.py --sdk "$ANDROID_HOME" --out build/androidAcceptance --serial emulator-5588
+      - name: Record pending manual Beta verification
+        if: steps.acceptance.outputs.mode == 'manual-beta-test'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 bundle/source_release_gate.py --tag "$RELEASE_TAG" --prepare-manual build/androidAcceptance/acceptance.json
       - name: Sign and publish assets, then advance feed
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
           SOURCE_MODULE_SIGNING_KEY: ${{ secrets.SOURCE_MODULE_SIGNING_KEY }}
+          ACCEPTANCE_MODE: ${{ steps.acceptance.outputs.mode }}
         run: |
           python3 - <<'PYCODE'
           import os,pathlib,subprocess
@@ -97,7 +102,9 @@ jobs:
           try:
               key.write_text(os.environ['SOURCE_MODULE_SIGNING_KEY']);key.chmod(0o600)
               subprocess.run(['gh','auth','setup-git'],check=True)
-              subprocess.run(['python3','bundle/publish_source_feed.py','--tag',os.environ['RELEASE_TAG'],
-                  '--key',str(key),'--acceptance','build/androidAcceptance/acceptance.json'],check=True)
+              command=['python3','bundle/publish_source_feed.py','--tag',os.environ['RELEASE_TAG'],
+                  '--key',str(key),'--acceptance','build/androidAcceptance/acceptance.json']
+              if os.environ['ACCEPTANCE_MODE']=='manual-beta-test':command.append('--manual-beta-rollout')
+              subprocess.run(command,check=True)
           finally:key.unlink(missing_ok=True)
           PYCODE

@@ -11,6 +11,7 @@ from unittest import mock
 
 import source_modules as modules
 import publish_source_feed as publisher
+import source_release_gate as gate
 
 class SourceModuleContractsTest(unittest.TestCase):
  def test_role_ownership_excludes_host_sdk_and_extensions(self):
@@ -78,6 +79,53 @@ class PublisherGateTest(unittest.TestCase):
    root=Path(name);args,key=self.fixture(root)
    with self.assertRaises(AssertionError):self.run_gate(root,args,b'wrong public key')
    args.tag='master'
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+
+class ManualBetaGateTest(PublisherGateTest):
+ def manual_fixture(self, root):
+  args,key=self.fixture(root)
+  (root/'api/source-update-android-host.json').unlink()
+  host={'repository':'glitch-228/Kaisoku','tag':'v9.8.7-beta9','commit':'a'*40,'code':2093,
+        'asset':'kaisoku-v9.8.7-beta9-2093-installable.apk','sha256':'b'*64}
+  (root/'api/source-update-manual-beta.json').write_text(json.dumps({'format':1,'mode':'manual-beta-test',
+   'status':'pending-user-verification','tag':args.tag,'contract':'fixture-api','host':host}))
+  evidence=json.loads(args.acceptance.read_text())
+  evidence.update(status='pending-user-verification',execution='Manual Beta rollout',tag=args.tag,
+                  contract='fixture-api',host_sha256=host['sha256'])
+  args.acceptance.write_text(json.dumps(evidence));args.manual_beta_rollout=True
+  return args,key
+ def test_manual_rollout_requires_explicit_publisher_option(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.manual_fixture(root);self.run_gate(root,args,key)
+   args.manual_beta_rollout=False
+   with self.assertRaises(FileNotFoundError):self.run_gate(root,args,key)
+ def test_manual_rollout_rejects_other_tags_and_sdk(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.manual_fixture(root)
+   with self.assertRaises(AssertionError):gate.manual_rollout('parsers-v2-20261205.2','fixture-api',root)
+   with self.assertRaises(AssertionError):gate.manual_rollout(args.tag,'another-sdk',root)
+   with mock.patch.object(gate,'ROOT',root):
+    self.assertEqual('manual-beta-test',gate.select_mode(args.tag,'fixture-api'))
+    with self.assertRaises(FileNotFoundError):gate.select_mode('parsers-v2-20261205.2','fixture-api')
+ def test_manual_rollout_never_claims_android_execution(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.manual_fixture(root)
+   evidence=json.loads(args.acceptance.read_text());evidence.update(status='complete',execution='Android ART')
+   args.acceptance.write_text(json.dumps(evidence))
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+ def test_manual_evidence_is_bound_to_host_and_modules(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.manual_fixture(root)
+   for field in ['host_sha256','sources_manifest','protection_manifest']:
+    original=args.acceptance.read_text();evidence=json.loads(original);evidence[field]='changed'
+    args.acceptance.write_text(json.dumps(evidence))
+    with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+    args.acceptance.write_text(original)
+ def test_manual_rollout_retains_archive_and_signer_checks(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.manual_fixture(root)
+   with self.assertRaises(AssertionError):self.run_gate(root,args,b'wrong public key')
+   next((args.modules/'sources').glob('*.zip')).write_bytes(b'changed')
    with self.assertRaises(AssertionError):self.run_gate(root,args,key)
 
 if __name__=='__main__':unittest.main()
