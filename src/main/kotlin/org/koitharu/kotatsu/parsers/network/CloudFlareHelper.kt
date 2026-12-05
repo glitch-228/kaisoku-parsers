@@ -14,19 +14,33 @@ public object CloudFlareHelper {
     public const val PROTECTION_BLOCKED: Int = 2
 
     private const val CF_CLEARANCE = "cf_clearance"
+    private const val ERROR_PEEK_BYTES = 128L * 1024
+    private const val HTML_PEEK_BYTES = 8L * 1024
 
     public fun checkResponseForProtection(response: Response): Int {
-        if (response.code != HTTP_FORBIDDEN && response.code != HTTP_UNAVAILABLE) {
+        val errorResponse = response.code == HTTP_FORBIDDEN || response.code == HTTP_UNAVAILABLE
+        val htmlResponse = response.code == 200 &&
+            response.body?.contentType()?.subtype.equals("html", ignoreCase = true)
+        if (!errorResponse && !htmlResponse) {
             return PROTECTION_NOT_DETECTED
         }
         val content = try {
-            response.peekBody(Long.MAX_VALUE).use {
-                Jsoup.parse(it.byteStream(), Charsets.UTF_8.name(), response.request.url.toString())
+            val html = response.peekBody(if (errorResponse) ERROR_PEEK_BYTES else HTML_PEEK_BYTES).use {
+                it.source().readUtf8()
             }
+            if (!errorResponse && ("anubis_challenge" !in html || "anubis_version" !in html)) {
+                return PROTECTION_NOT_DETECTED
+            }
+            Jsoup.parse(html, response.request.url.toString())
         } catch (_: IllegalStateException) {
             return PROTECTION_NOT_DETECTED
         }
         return when {
+            // Anubis embeds its challenge configuration, independent of title or localization.
+            content.selectFirst("script#anubis_challenge[type=application/json]") != null &&
+                content.selectFirst("script#anubis_version[type=application/json]") != null -> PROTECTION_CAPTCHA
+
+            !errorResponse -> PROTECTION_NOT_DETECTED
             content.selectFirst("h2[data-translate=\"blocked_why_headline\"]") != null -> PROTECTION_BLOCKED
             content.getElementById("challenge-error-title") != null ||
                 content.getElementById("challenge-error-text") != null ||

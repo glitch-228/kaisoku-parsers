@@ -7,8 +7,12 @@ import org.koitharu.kotatsu.parsers.modules.api.ProtectionState
 
 public class BundledProtectionModuleV2 : ProtectionModuleV2 {
     override fun inspectResponse(code: Int, headers: Headers, bodyPrefix: String): ProtectionState {
-        if (code != 403 && code != 503) return ProtectionState.NONE
+        if (code !in setOf(200, 403, 503)) return ProtectionState.NONE
+        if (code == 200 && ("anubis_challenge" !in bodyPrefix || "anubis_version" !in bodyPrefix)) return ProtectionState.NONE
         val document = Jsoup.parse(bodyPrefix)
+        if (document.selectFirst("script#anubis_challenge[type=application/json]") != null &&
+            document.selectFirst("script#anubis_version[type=application/json]") != null) return ProtectionState.CHALLENGE
+        if (code == 200) return ProtectionState.NONE
         if (document.selectFirst("h2[data-translate=blocked_why_headline]") != null) return ProtectionState.BLOCKED
         if (document.selectFirst("#challenge-error-title, #challenge-error-text, form#challenge-form, " +
             "iframe[src*='challenges.cloudflare.com'], #turnstile-wrapper, .cf-turnstile, #cf-wrapper") != null ||
@@ -20,10 +24,12 @@ public class BundledProtectionModuleV2 : ProtectionModuleV2 {
     }
 
     override fun browserProbeScript(): String = BROWSER_PROBE
-    override fun isClearanceCookie(name: String): Boolean = name == "cf_clearance"
-    override fun mayRestartPendingBrowser(state: String): Boolean = true
+    override fun isClearanceCookie(name: String): Boolean = name == "cf_clearance" ||
+        name == "techaro.lol-anubis" || ANUBIS_SCOPED_COOKIE.matches(name)
+    override fun mayRestartPendingBrowser(state: String): Boolean = state != "anubis"
 
     private companion object {
+        val ANUBIS_SCOPED_COOKIE = Regex("techaro\\.lol-anubis-[0-9a-f]{8}")
         const val BROWSER_PROBE = """
 	(function(){
 		try {
@@ -31,6 +37,10 @@ public class BundledProtectionModuleV2 : ProtectionModuleV2 {
 			// Chromium error documents and local/data pages are not a successful source response.
 			if (!/^https?:\/\//i.test(href)) return 'wait';
 			if (document.readyState !== 'interactive' && document.readyState !== 'complete') return 'wait';
+			// Anubis runs its proof of work after the document has finished loading. Configuration
+			// scripts remain until it redirects to the real page; cookie changes alone are not success.
+			if (document.querySelectorAll('script#anubis_challenge[type="application/json"]').length &&
+				document.querySelectorAll('script#anubis_version[type="application/json"]').length) return 'anubis';
 			var t = (document.title || '').toLowerCase();
 			if (t.indexOf('attention required') !== -1 || t.indexOf('access denied') !== -1) return 'error';
 			if (t.indexOf('just a moment') !== -1 || t.indexOf('un instant') !== -1 ||

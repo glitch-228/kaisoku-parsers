@@ -57,16 +57,17 @@ internal class SourceModuleV2Test {
         assertEquals(page.url, client.getChapterHtml(chapter))
     }
 
-    @Test fun protectionPolicyPreservesTheExistingCloudflareBrowserContract() {
+    @Test fun protectionPolicyRecognizesStructuralChallengesAndRetainsPendingProofOfWork() {
         val policy = BundledProtectionModuleV2()
-        val challenge = "<html><title>Just a moment...</title><form id='challenge-form'></form></html>"
-        for (code in listOf(403, 503)) assertEquals(ProtectionState.CHALLENGE,
+        val challenge = "<script type='application/json' id='anubis_challenge'>{}</script>" +
+            "<script type='application/json' id='anubis_version'>1</script>"
+        for (code in listOf(200, 403, 503)) assertEquals(ProtectionState.CHALLENGE,
             policy.inspectResponse(code, Headers.Builder().build(), challenge))
-        assertEquals(ProtectionState.NONE, policy.inspectResponse(200, Headers.Builder().build(), "Normal reading text"))
-        assertTrue(policy.mayRestartPendingBrowser("wait"))
-        assertTrue(policy.isClearanceCookie("cf_clearance"))
+        assertEquals(ProtectionState.NONE, policy.inspectResponse(200, Headers.Builder().build(), "A story about anubis_challenge"))
+        assertFalse(policy.mayRestartPendingBrowser("anubis"))
+        assertTrue(policy.isClearanceCookie("techaro.lol-anubis-1234abcd"))
         assertFalse(policy.isClearanceCookie("session"))
-        assertTrue(policy.browserProbeScript().contains("challenge-running"))
+        assertTrue(policy.browserProbeScript().contains("anubis_challenge"))
     }
 
     private class Source(override val name: String) : MangaSource
