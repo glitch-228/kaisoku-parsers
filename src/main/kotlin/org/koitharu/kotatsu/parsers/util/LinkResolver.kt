@@ -47,7 +47,8 @@ public class LinkResolver internal constructor(
 			if (s.locale.isNotEmpty() && s.locale.lowercase(Locale.ROOT) in localeHints) score += 1
 			matches += Candidate(s, score)
 		}
-		matches.sortedByDescending { it.score }
+		// Code-generation order can differ between otherwise identical builds.
+		matches.sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.source.name })
 	}
 
 	private fun localeHints(): Set<String> {

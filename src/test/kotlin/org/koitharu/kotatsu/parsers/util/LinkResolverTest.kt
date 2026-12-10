@@ -20,6 +20,8 @@ internal class LinkResolverTest {
 			"https://www.webtoons.com/de/canvas/example/list?title_no=123" to MangaParserSource.LINEWEBTOONS_DE,
 			"https://m.webtoons.com/zh-hant/fantasy/example/ep-1/viewer?title_no=123" to MangaParserSource.LINEWEBTOONS_ZH,
 			"https://webtoons.com/id/fantasy/example/list?title_no=123" to MangaParserSource.LINEWEBTOONS_ID,
+			"https://webtoons.com/es/fantasy/example/list?title_no=123" to MangaParserSource.LINEWEBTOONS_ES,
+			"https://webtoons.com/th/fantasy/example/list?title_no=123" to MangaParserSource.LINEWEBTOONS_TH,
 		)
 		for ((url, expected) in cases) {
 			Assertions.assertEquals(expected, context.newLinkResolver(url).getSource(), url)
