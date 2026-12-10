@@ -2,6 +2,7 @@ package org.koitharu.kotatsu.parsers.site.ru
 
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 import org.json.JSONArray
@@ -103,6 +104,7 @@ internal class AstraManga(
 			.optJSONObject("data")
 			?: return manga
 		val id = title.optInt("id", 0).takeIf { it > 0 } ?: return manga
+		val coverUrl = title.getCoverUrl() ?: manga.coverUrl
 		val branch = webClient.httpGet("$API_URL/titles/$id/branches", getRequestHeaders())
 			.parseJson()
 			.optJSONObject("data")
@@ -110,6 +112,7 @@ internal class AstraManga(
 			?.firstMainBranch()
 			?: return manga.copy(
 				title = title.getStringOrNull("name") ?: manga.title,
+				coverUrl = coverUrl,
 				description = title.getStringOrNull("description"),
 				state = title.getStringOrNull("status").toMangaState(),
 				tags = title.optJSONArray("genres").toTags(),
@@ -124,6 +127,7 @@ internal class AstraManga(
 
 		return manga.copy(
 			title = title.getStringOrNull("name") ?: manga.title,
+			coverUrl = coverUrl,
 			description = title.getStringOrNull("description"),
 			state = title.getStringOrNull("status").toMangaState(),
 			chapters = chapters,
@@ -170,12 +174,19 @@ internal class AstraManga(
 			publicUrl = "$SITE_URL$url",
 			rating = RATING_UNKNOWN,
 			contentRating = null,
-			coverUrl = null,
+			coverUrl = getCoverUrl(),
 			tags = emptySet(),
 			state = null,
 			authors = emptySet(),
 			source = source,
 		)
+	}
+
+	private fun JSONObject.getCoverUrl(): String? {
+		val cover = getStringOrNull("cover_image")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+		cover.toHttpUrlOrNull()?.let { return it.toString() }
+		val path = cover.trimStart('/').removePrefix("media/").takeIf { it.isNotEmpty() } ?: return null
+		return SITE_URL.toHttpUrl().resolve("/media/$path")?.toString()
 	}
 
 	private fun JSONObject.toChapter(): MangaChapter {
