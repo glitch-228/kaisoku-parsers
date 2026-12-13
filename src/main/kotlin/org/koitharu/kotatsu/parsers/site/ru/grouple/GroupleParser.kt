@@ -252,6 +252,13 @@ internal abstract class GroupleParser(
                 source = source,
             )
         }
+        val uniqueTags = LinkedHashMap<String, MangaTag>()
+        for (tag in tags) {
+            val previous = uniqueTags[tag.title]
+            if (previous == null || (previous.key.isNumeric() && !tag.key.isNumeric())) {
+                uniqueTags[tag.title] = tag
+            }
+        }
         return manga.copy(
             source = newSource,
             title = doc.metaValue("name") ?: manga.title,
@@ -269,7 +276,7 @@ internal abstract class GroupleParser(
             coverUrl = manga.coverUrl
                 ?: coverImg?.attrAsAbsoluteUrlOrNull("data-thumb")?.replace("_p.", ".")
                 ?: coverImg?.attrAsAbsoluteUrlOrNull("src"),
-            tags = tags,
+            tags = uniqueTags.values.toSet(),
             state = when {
                 isRestricted -> MangaState.RESTRICTED
                 newProductionStatus != null -> when (newProductionStatus) {

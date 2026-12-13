@@ -139,6 +139,17 @@ internal class GroupleCatalogueTest {
         assertEquals(listOf("/list", RESULTS, "/list", RESULTS), context.requests.map { it.encodedPath })
     }
 
+    @Test fun `details deduplicate numeric tags in favour of usable slugs`() = runTest {
+        val context = Context(MangaParserSource.SEIMANGA)
+        val manga = context.parser.getList(0, SortOrder.UPDATED, MangaListFilter()).single().copy(
+            tags = setOf(MangaTag("Боевик", "1346", context.parser.source)),
+        )
+        val details = context.parser.getDetails(manga)
+        assertEquals(listOf("action"), details.tags.filter { it.title == "Боевик" }.map { it.key })
+        assertEquals(manga.id, details.id)
+        assertEquals("An intact description", details.description)
+    }
+
     private class Context(
         source: MangaParserSource,
         private val modern: Boolean = true,
@@ -154,6 +165,11 @@ internal class GroupleCatalogueTest {
             requests += request.url
             val path = request.url.encodedPath
             val html = when {
+                path == "/example-work" -> """
+                    <div class='cr-hero-container'>
+                    <div class='subject-meta'><a class='element-link' href='/list/genre/action'>Боевик</a></div>
+                    <div itemprop='description'>An intact description</div></div>
+                """.trimIndent()
                 path == RESULTS -> result
                 path == "/search/advanced" -> FILTERS
                 path.startsWith("/list") -> if (modern) {
