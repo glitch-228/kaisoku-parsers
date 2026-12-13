@@ -1,0 +1,16 @@
+gradle.beforeProject { project ->
+    if (project.name == 'kaisoku-parsers') {
+        project.pluginManager.withPlugin('org.jetbrains.kotlin.jvm') {
+            ['hostGood':'good', 'hostBad':'bad', 'hostPolicy':'policy'].each { name, folder ->
+                def fixture = project.sourceSets.create(name)
+                project.kotlin.sourceSets.named(name) {
+                    kotlin.srcDir(project.file('bundle/host-fixtures/' + folder))
+                }
+                fixture.compileClasspath += project.sourceSets.main.output + project.configurations.runtimeClasspath
+                project.tasks.named('compile' + name.capitalize() + 'Kotlin').configure {
+                    dependsOn project.tasks.named('classes')
+                }
+            }
+        }
+    }
+}

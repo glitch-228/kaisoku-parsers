@@ -1,0 +1,95 @@
+name: Source update host from public code
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-host-acceptance
+  cancel-in-progress: false
+
+jobs:
+  android:
+    if: github.repository == 'glitch-228/kaisoku-parsers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Validate pinned host
+        id: host
+        run: |
+          python3 - <<'PYCODE'
+          import os,sys
+          sys.path.insert(0,'bundle')
+          import source_modules,source_release_gate
+          pin=source_release_gate.android_host(source_modules.contract())['host']
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:output.write('commit='+pin['commit']+'\n')
+          PYCODE
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: glitch-228/Kaisoku
+          ref: ${{ steps.host.outputs.commit }}
+          path: build/host-app
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.1.0' 'platform-tools' 'emulator' 'system-images;android-26;google_apis;x86_64'
+      - name: Build checked source and host fixtures
+        run: |
+          python3 -m unittest discover -s bundle -p 'test_*.py' -v
+          python3 - <<'PYCODE'
+          import os,pathlib,subprocess
+          key=pathlib.Path(os.environ['RUNNER_TEMP'])/'rehearsal.pem'
+          with open(os.devnull,'w') as output:
+              subprocess.run(['python3','bundle/native_parsers.py','keygen','--key',str(key)],stdout=output,check=True)
+          try:
+              subprocess.run(['./gradlew','-I','bundle/host-fixtures.gradle','test','checkNativeParserApi','checkNativeModuleApi',
+                  'hostGoodClasses','hostBadClasses','hostPolicyClasses','prepareModuleProbe',
+                  'nativeSourceModuleBundle','nativeProtectionModuleBundle','--no-daemon','--no-parallel','--max-workers=2',
+                  '-PmoduleKeyFile='+str(key),'-PmoduleVersion=2000010101','-PmoduleReleaseTag=parsers-v2-20000101.1'],check=True)
+          finally:key.unlink(missing_ok=True)
+          PYCODE
+          python3 bundle/prepare_host_fixtures.py --sdk "$ANDROID_HOME" --out build/hostFixtures
+          python3 bundle/android_host_check.py --sdk "$ANDROID_HOME" --host-checkout build/host-app --fixtures build/hostFixtures --out build/hostAcceptance --prepare-only
+      - name: Execute host and SDK acceptance on Android
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/host-avd
+        run: |
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name source-host --package 'system-images;android-26;google_apis;x86_64' --force
+          "$ANDROID_HOME/emulator/emulator" -avd source-host -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 -cores 2 -port 5574 > "$RUNNER_TEMP/host-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb -s emulator-5574 wait-for-device
+          timeout 300 adb -s emulator-5574 shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+          python3 bundle/android_check.py --sdk "$ANDROID_HOME" --out build/androidAcceptance --serial emulator-5574
+          python3 bundle/android_host_check.py --sdk "$ANDROID_HOME" --host-checkout build/host-app --fixtures build/hostFixtures --out build/hostAcceptance --execute-only --sdk-evidence build/androidAcceptance/acceptance.json --serial emulator-5574
+      - name: Save diagnostics
+        if: always()
+        run: |
+          mkdir -p build/hostAcceptance
+          cp "$RUNNER_TEMP/host-emulator.log" build/hostAcceptance/ 2>/dev/null || true
+          adb -s emulator-5574 logcat -d -b crash > build/hostAcceptance/crashes.txt 2>&1 || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: source-host-acceptance
+          path: |
+            build/hostAcceptance/*.json
+            build/hostAcceptance/*.txt
+            build/hostAcceptance/*.log
+            build/androidAcceptance/*.json
+            build/androidAcceptance/*.txt
+          retention-days: 14

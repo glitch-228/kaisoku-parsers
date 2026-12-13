@@ -15,7 +15,7 @@ jobs:
   release:
     if: github.repository == 'glitch-228/kaisoku-parsers'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: write
     steps:
@@ -39,15 +39,24 @@ jobs:
           tag=os.environ['RELEASE_TAG']
           assert re.fullmatch(r'parsers-v2-[0-9]{8}\.[0-9]+',tag)
           mode=source_release_gate.select_mode(tag,source_modules.contract())
-          with open(os.environ['GITHUB_OUTPUT'],'a') as output:output.write('mode='+mode+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write('mode='+mode+'\n')
+              if mode=='android':output.write('host_commit='+source_release_gate.android_host(source_modules.contract())['host']['commit']+'\n')
           PYCODE
           git merge-base --is-ancestor HEAD origin/master
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        if: steps.acceptance.outputs.mode == 'android'
+        with:
+          repository: glitch-228/Kaisoku
+          ref: ${{ steps.acceptance.outputs.host_commit }}
+          path: build/host-app
+          persist-credentials: false
       - name: Check delivery boundaries
         run: python3 -m unittest discover -s bundle -p 'test_*.py' -v
       - name: Install Android build tools
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-36' 'build-tools;36.1.0' 'platform-tools'
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.1.0' 'platform-tools'
       - name: Install Android lab tools
         if: steps.acceptance.outputs.mode == 'android'
         run: |
@@ -67,10 +76,15 @@ jobs:
           key=pathlib.Path(os.environ['RUNNER_TEMP'])/'rehearsal.pem'
           with open(os.devnull,'w') as output:
               subprocess.run(['python3','bundle/native_parsers.py','keygen','--key',str(key)],stdout=output,check=True)
-          subprocess.run(['./gradlew','test','checkNativeParserApi','checkNativeModuleApi','prepareModuleProbe',
+          subprocess.run(['./gradlew','-I','bundle/host-fixtures.gradle','hostGoodClasses','hostBadClasses','hostPolicyClasses','test','checkNativeParserApi','checkNativeModuleApi','prepareModuleProbe',
               'nativeSourceModuleBundle','nativeProtectionModuleBundle','--no-daemon','--no-parallel','--max-workers=2',
               '-PmoduleKeyFile='+str(key),'-PmoduleVersion='+version,'-PmoduleReleaseTag='+tag],check=True)
           PYCODE
+      - name: Build disposable host fixture
+        if: steps.acceptance.outputs.mode == 'android'
+        run: |
+          python3 bundle/prepare_host_fixtures.py --sdk "$ANDROID_HOME" --out build/hostFixtures
+          python3 bundle/android_host_check.py --sdk "$ANDROID_HOME" --host-checkout build/host-app --fixtures build/hostFixtures --out build/hostAcceptance --prepare-only
       - name: Exercise actual Android module loading
         if: steps.acceptance.outputs.mode == 'android'
         env:
@@ -84,6 +98,7 @@ jobs:
           timeout 300 adb -s emulator-5588 wait-for-device
           timeout 300 adb -s emulator-5588 shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
           python3 bundle/android_check.py --sdk "$ANDROID_HOME" --out build/androidAcceptance --serial emulator-5588
+          python3 bundle/android_host_check.py --sdk "$ANDROID_HOME" --host-checkout build/host-app --fixtures build/hostFixtures --out build/hostAcceptance --execute-only --sdk-evidence build/androidAcceptance/acceptance.json --serial emulator-5588
       - name: Record pending manual Beta verification
         if: steps.acceptance.outputs.mode == 'manual-beta-test'
         env:
@@ -106,8 +121,20 @@ jobs:
               key.write_text(os.environ['SOURCE_MODULE_SIGNING_KEY']);key.chmod(0o600)
               subprocess.run(['gh','auth','setup-git'],check=True)
               command=['python3','bundle/publish_source_feed.py','--tag',os.environ['RELEASE_TAG'],
-                  '--key',str(key),'--acceptance','build/androidAcceptance/acceptance.json']
+                  '--key',str(key),'--acceptance',
+                  'build/androidAcceptance/acceptance.json' if os.environ['ACCEPTANCE_MODE']=='manual-beta-test' else 'build/hostAcceptance/acceptance.json']
               if os.environ['ACCEPTANCE_MODE']=='manual-beta-test':command.append('--manual-beta-rollout')
               subprocess.run(command,check=True)
           finally:key.unlink(missing_ok=True)
           PYCODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: source-update-acceptance
+          path: |
+            build/hostAcceptance/*.json
+            build/hostAcceptance/*.txt
+            build/hostAcceptance/*.log
+            build/androidAcceptance/*.json
+            build/androidAcceptance/*.txt
+          retention-days: 14

@@ -39,9 +39,12 @@ class PublisherGateTest(unittest.TestCase):
   (root/'api').mkdir();key=b'public fixture key'
   (root/'api/source-publisher-v2.json').write_text(json.dumps({'fingerprint':hashlib.sha256(key).hexdigest()}))
   checks=dict.fromkeys(['newMangaId','newNovelId','restart','healthyRollback','protectionPolicy','extensionIsolation','identityRoundTrip'],True)
-  gate={'status':'complete','execution':'Android ART','contract':'fixture-api','checks':checks}
+  host={'repository':'glitch-228/Kaisoku','commit':'a'*40,'tag':'v9.8.7','code':2096}
+  gate={'format':1,'mode':'execute-host','contract':'fixture-api','host':host}
   (root/'api/source-update-android-host.json').write_text(json.dumps(gate))
-  tag='parsers-v2-20261205.1';acceptance={'status':'complete','execution':'Android ART'}
+  tag='parsers-v2-20261205.1';acceptance={'status':'complete','execution':'Android ART','contract':'fixture-api',
+   'host_repository':host['repository'],'host_commit':host['commit'],'host_apk_sha256':'b'*64,'host_checks':checks,
+   'host_phases':{name:{'phase':name,'pid':index+100,'status':'pass','contract':'fixture-api'} for index,name in enumerate(['install','read','rollback','eviction'])}}
   folders=root/'modules'
   for role in ['sources','protection']:
    folder=folders/role;folder.mkdir(parents=True)
@@ -79,6 +82,22 @@ class PublisherGateTest(unittest.TestCase):
    root=Path(name);args,key=self.fixture(root)
    with self.assertRaises(AssertionError):self.run_gate(root,args,b'wrong public key')
    args.tag='master'
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+
+ def test_configured_host_is_not_execution_evidence(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.fixture(root)
+   evidence=json.loads(args.acceptance.read_text());evidence['host_checks']['restart']=False
+   args.acceptance.write_text(json.dumps(evidence))
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+ def test_host_commit_and_separate_processes_are_required(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);args,key=self.fixture(root);original=args.acceptance.read_text()
+   evidence=json.loads(original);evidence['host_commit']='c'*40;args.acceptance.write_text(json.dumps(evidence))
+   with self.assertRaises(AssertionError):self.run_gate(root,args,key)
+   evidence=json.loads(original)
+   for value in evidence['host_phases'].values():value['pid']=100
+   args.acceptance.write_text(json.dumps(evidence))
    with self.assertRaises(AssertionError):self.run_gate(root,args,key)
 
 class ManualBetaGateTest(PublisherGateTest):

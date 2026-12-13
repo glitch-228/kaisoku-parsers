@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "mode": "execute-host",
+  "contract": "kaisoku-module-v2:27f92cb5b540446b6a661f2762118b7cd2e486bea76b508314b78488682b4cc5",
+  "host": {
+    "repository": "glitch-228/Kaisoku",
+    "commit": "683d21415d1f607bf34269e5d550c93910ff1d03",
+    "tag": "v9.8.7",
+    "code": 2096
+  }
+}

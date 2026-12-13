@@ -42,7 +42,7 @@ def publish(args):
         assert acceptance['tag']==args.tag and acceptance['contract']==contract
         assert acceptance['host_sha256']==gate['host']['sha256']
     else:
-        assert acceptance['status']=='complete' and acceptance['execution']=='Android ART','Execute Android acceptance before publishing'
+        source_release_gate.validate_android_acceptance(acceptance, contract, ROOT)
     roles=['sources','protection'];outputs={}
     for role in roles:
         folder=args.modules/role;manifest=folder/'manifest.json'

@@ -29,11 +29,32 @@ def manual_rollout(tag, contract, root=None):
 
 
 def android_host(contract, root=None):
+    """Reviewed host configuration, not a claim that Android checks already ran."""
     root = root or ROOT
-    host = json.loads((root / 'api/source-update-android-host.json').read_text())
-    assert host['status'] == 'complete' and host['execution'] == 'Android ART' and host['contract'] == contract
-    assert all(host['checks'][name] is True for name in HOST_CHECKS)
-    return host
+    config = json.loads((root / 'api/source-update-android-host.json').read_text())
+    assert config['format'] == 1 and config['mode'] == 'execute-host'
+    assert config['contract'] == contract, 'The pinned host must support this SDK'
+    host = config['host']
+    assert host['repository'] == 'glitch-228/Kaisoku'
+    assert re.fullmatch(r'[0-9a-f]{40}', host['commit'])
+    assert host['code'] >= 2096
+    return config
+
+
+def validate_android_acceptance(evidence, contract, root=None):
+    config = android_host(contract, root)
+    assert evidence['status'] == 'complete' and evidence['execution'] == 'Android ART'
+    assert evidence['contract'] == contract
+    assert evidence['host_repository'] == config['host']['repository']
+    assert evidence['host_commit'] == config['host']['commit']
+    assert re.fullmatch(r'[0-9a-f]{64}', evidence['host_apk_sha256'])
+    assert all(evidence['host_checks'][name] is True for name in HOST_CHECKS)
+    phases = evidence['host_phases']
+    assert set(phases) == {'install', 'read', 'rollback', 'eviction'}
+    assert all(value['status'] == 'pass' and value['phase'] == name and value['contract'] == contract
+               for name, value in phases.items())
+    assert len({value['pid'] for value in phases.values()}) == 4
+    return config
 
 
 def select_mode(tag, contract):
