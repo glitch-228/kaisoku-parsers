@@ -41,9 +41,11 @@ jobs:
           java-version: '17'
           cache: gradle
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
       - name: Install build tools
         run: |
-          yes | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.1.0' 'platform-tools' 'emulator' 'system-images;android-26;google_apis;x86_64'
       - name: Build checked source and host fixtures
         run: |
