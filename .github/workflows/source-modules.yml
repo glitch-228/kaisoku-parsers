@@ -130,6 +130,17 @@ jobs:
               subprocess.run(command,check=True)
           finally:key.unlink(missing_ok=True)
           PYCODE
+      - name: Retain tested module metadata
+        if: always()
+        run: |
+          python3 - <<'PYCODE'
+          import pathlib,shutil
+          target=pathlib.Path('build/hostAcceptance');target.mkdir(parents=True,exist_ok=True)
+          for role in ['sources','protection']:
+              for name in ['manifest.json','repository.json','provenance.json']:
+                  source=pathlib.Path('build/sourceModules')/role/name
+                  if source.is_file():shutil.copyfile(source,target/(role+'-'+name))
+          PYCODE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
