@@ -3,7 +3,7 @@ def moduleTool = file('bundle/source_modules.py')
 def moduleApi = layout.buildDirectory.dir('generated/sourceModuleApi/main')
 def sdkRoot = providers.environmentVariable('ANDROID_HOME').orElse(providers.environmentVariable('ANDROID_SDK_ROOT')).getOrElse('/opt/android-sdk')
 def runModuleTool = { List arguments ->
-    def execution = providers.exec { commandLine arguments }
+    def execution = providers.exec { commandLine arguments; ignoreExitValue = true }
     def output = execution.standardOutput.asText.get()
     def errors = execution.standardError.asText.get()
     if (!output.isBlank()) logger.lifecycle(output.trim())
