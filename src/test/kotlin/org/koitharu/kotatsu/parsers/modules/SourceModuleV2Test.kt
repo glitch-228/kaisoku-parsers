@@ -23,7 +23,8 @@ internal class SourceModuleV2Test {
         assertEquals(catalogue.size, catalogue.map { it.id }.toSet().size)
         assertEquals(MangaParserSource.entries.map { it.name }.toSet(), catalogue.filterNot { it.isTextNovel }.map { it.id }.toSet())
         assertEquals(setOf("native-novel:NOVELROLL", "native-novel:NOVELNUKU", "native-novel:LUNOVEL",
-            "native-novel:SCROLLERSPUB", "native-novel:KATNOVELS"), catalogue.filter { it.isTextNovel }.map { it.id }.toSet())
+            "native-novel:SCROLLERSPUB", "native-novel:KATNOVELS", "native-novel:NOVELPING", "native-novel:CHIKARI_NOVELS"),
+            catalogue.filter { it.isTextNovel }.map { it.id }.toSet())
         assertEquals(SourceAudienceV2.ADULT, catalogue.single { it.id == "native-novel:KATNOVELS" }.audience)
         assertEquals(SourceAudienceV2.MIXED, catalogue.single { it.id == "native-novel:NOVELROLL" }.audience)
     }
@@ -68,6 +69,62 @@ internal class SourceModuleV2Test {
         assertTrue(policy.isClearanceCookie("techaro.lol-anubis-1234abcd"))
         assertFalse(policy.isClearanceCookie("session"))
         assertTrue(policy.browserProbeScript().contains("anubis_challenge"))
+    }
+
+    @Test fun releasedNovelPingCatalogueDetailsAndTextUseExistingCanonicalBoundary() = runTest {
+        val host = Host { request -> when (request.url.encodedPath) {
+            "/book/hero" -> """<h3 class='title'>Hero</h3><div id='rating' data-novel-id='7'></div>
+                <ul class='info-meta'><li><h3>Author</h3><a>Writer</a></li>
+                <li><h3>Genre</h3><a href='/novelping-genres/fantasy'>Fantasy</a></li></ul>"""
+            "/ajax/chapter-archive" -> """<ul class='list-chapter'><li><a href='/book/hero/chapter-1'>One</a></li>
+                <li><a href='/book/hero/chapter-2'>Two</a></li><li><a href='/book/hero/chapter-2'>Two</a></li></ul>"""
+            "/book/hero/chapter-1" -> """<div id='chr-content'><h2>One</h2><p>Chapter <strong>text</strong>.</p>
+                <img data-src='/art/image one.jpg'><script>bad()</script><button>Remove</button></div>"""
+            else -> """<div class='list-novel'><div class='row'><h3 class='novel-title'>
+                <a href='/book/hero'>Hero</a></h3><img class='cover' src='/cover.jpg'></div></div>"""
+        } }
+        val client = NativeSourceModuleV2().create("native-novel:NOVELPING", host)
+        val title = client.getList(0, SortOrder.POPULARITY, MangaListFilter()).single()
+        client.getList(20, SortOrder.POPULARITY, MangaListFilter())
+        assertEquals("2", host.requests.last().url.queryParameter("page"))
+        val details = client.getDetails(title)
+        assertEquals(title.id, details.id)
+        assertSame(host.source(client.sourceId), details.source)
+        assertEquals(setOf("Writer"), details.authors)
+        assertEquals(2, details.chapters.orEmpty().size)
+        val chapter = details.chapters!!.first()
+        val page = client.getPages(chapter).single()
+        assertEquals(chapter.id, page.id)
+        assertSame(chapter.source, page.source)
+        assertTrue(page.url.contains("<strong>text</strong>"))
+        assertTrue(page.url.contains("https://novelping.com/art/image%20one.jpg"))
+        assertFalse(page.url.contains("bad()"))
+        assertFalse(page.url.contains("Remove"))
+    }
+
+    @Test fun releasedChikariTextRetainsFractionalChaptersAndRejectsTruncatedToc() = runTest {
+        val title = """{"slug":"hero","title":"Hero","authors":[{"name":"Writer"}]}"""
+        var truncate = false
+        val host = Host { request -> when (request.url.encodedPath) {
+            "/api/series" -> """{"items":[$title]}"""
+            "/api/novels/hero" -> title
+            "/api/novels/hero/chapters" -> if (truncate) """{"items":[],"total":1}""" else
+                """{"items":[{"number":1.5,"title":"Interlude","created_at":"2026-01-01T03:00:00+03:00"}],"total":1}"""
+            "/api/novels/hero/chapters/1.5/read" -> """{"body":"First paragraph.\n\nSecond <b>emphasis</b>."}"""
+            else -> error("Unexpected route ${request.url}")
+        } }
+        val client = NativeSourceModuleV2().create("native-novel:CHIKARI_NOVELS", host)
+        val manga = client.getList(0, SortOrder.UPDATED, MangaListFilter()).single()
+        val details = client.getDetails(manga)
+        assertEquals(manga.id, details.id)
+        assertSame(host.source(client.sourceId), details.source)
+        val chapter = details.chapters!!.single()
+        assertEquals(1.5f, chapter.number)
+        assertEquals(java.time.Instant.parse("2026-01-01T00:00:00Z").toEpochMilli(), chapter.uploadDate)
+        assertTrue(client.getChapterHtml(chapter).contains("<b>emphasis</b>"))
+        truncate = true
+        try { client.getDetails(manga); fail<Unit>("Partial TOC accepted") }
+        catch (expected: IllegalStateException) { assertEquals("Incomplete chapter list", expected.message) }
     }
 
     private class Source(override val name: String) : MangaSource

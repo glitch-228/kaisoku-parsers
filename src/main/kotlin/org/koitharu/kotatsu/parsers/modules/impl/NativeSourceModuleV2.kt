@@ -17,9 +17,14 @@ public class NativeSourceModuleV2 : SourceModuleV2 {
     override fun catalogue(): List<SourceDescriptor> = MangaParserSource.entries.map { source ->
         SourceDescriptor(source.name, source.title, source.locale, source.contentType, emptyList(), source.isBroken, audience =
             if (source.contentType == ContentType.HENTAI) SourceAudienceV2.ADULT else SourceAudienceV2.SAFE)
-    } + NativeNovelSource.entries.map { SourceDescriptor(it.name, it.title, it.locale,
+    } + bundledTextCatalogue()
+
+    public companion object {
+        /** Compiled text sources only; avoids constructing the manga parser catalogue at app startup. */
+        public fun bundledTextCatalogue(): List<SourceDescriptor> = NativeNovelSource.entries.map { SourceDescriptor(it.name, it.title, it.locale,
         ContentType.NOVEL, listOf(it.domain), isTextNovel = true, audience =
             if (it == NativeNovelSource.KATNOVELS) SourceAudienceV2.ADULT else SourceAudienceV2.MIXED) }
+    }
 
     override suspend fun resolveLink(link: HttpUrl, host: HostServicesV2): Manga? {
         NativeNovelSource.entries.firstOrNull { it.domain.removePrefix("www.") == link.host.removePrefix("www.") }?.let {
@@ -38,6 +43,8 @@ public class NativeSourceModuleV2 : SourceModuleV2 {
             NativeNovelSource.LUNOVEL.name -> LuNovelRepository(host)
             NativeNovelSource.KATNOVELS.name -> KatNovelsRepository(host)
             NativeNovelSource.SCROLLERSPUB.name -> ScrollersPubRepository(host)
+            NativeNovelSource.NOVELPING.name -> NovelPingRepository(host)
+            NativeNovelSource.CHIKARI_NOVELS.name -> ChikariNovelsRepository(host)
             else -> null
         }
         if (novel != null) return object : SourceClientV2 by novel {
