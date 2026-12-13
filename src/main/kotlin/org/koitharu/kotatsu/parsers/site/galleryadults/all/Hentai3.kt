@@ -1,6 +1,7 @@
 package org.koitharu.kotatsu.parsers.site.galleryadults.all
 
 import org.jsoup.internal.StringUtil
+import org.jsoup.nodes.Document
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaSourceParser
 import org.koitharu.kotatsu.parsers.model.*
@@ -15,6 +16,7 @@ internal class Hentai3(context: MangaLoaderContext) :
 	override val selectGallery = ".doujin "
 	override val selectGalleryLink = "a"
 	override val selectGalleryTitle = ".title"
+    override val selectTitle = "div.desc h1"
 	override val pathTagUrl = "/tags-popular/"
 	override val selectTags = "div.tag-listing-container"
 	override val selectTag = "div.tag-container:contains(Tags)"
@@ -89,8 +91,26 @@ internal class Hentai3(context: MangaLoaderContext) :
 				}
 			}
 		}
-		return parseMangaList(webClient.httpGet(url).parseHtml())
-	}
+        val doc = webClient.httpGet(url).parseHtml()
+        if (filter.isEmpty() && order == SortOrder.UPDATED &&
+            doc.selectFirst(".listing-container:not(.text-center)") != null) {
+            doc.select(".listing-container.text-center").remove()
+        }
+        return parseMangaList(doc)
+    }
+
+    override fun parseMangaList(doc: Document): List<Manga> {
+        val cards = doc.select(selectGallery)
+        return super.parseMangaList(doc).mapIndexed { index, manga ->
+            if (manga.title.isBlank()) cards.getOrNull(index)?.selectFirst(selectGalleryTitle)?.text()
+                ?.takeIf { it.isNotBlank() }?.let { manga.copy(title = it) } ?: manga
+            else manga
+        }.distinctBy { it.id }
+    }
+
+    override suspend fun getDetails(manga: Manga): Manga = super.getDetails(manga).let { details ->
+        if (details.title.isBlank()) details.copy(title = manga.title) else details
+    }
 
 	override suspend fun getPageUrl(page: MangaPage): String {
 		val doc = webClient.httpGet(page.url.toAbsoluteUrl(domain)).parseHtml()
