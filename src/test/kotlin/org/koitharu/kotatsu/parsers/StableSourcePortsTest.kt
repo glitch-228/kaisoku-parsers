@@ -55,10 +55,10 @@ internal class StableSourcePortsTest {
         assertEquals(listOf("https://cdn.test/1.jpg", "https://cdn.test/2.jpg"), parser.getPages(chapter).map { it.url })
     }
 
-    @Test fun `MangaBall current GET routes preserve saved title and chapter identities`() = runTest {
+    @Test fun `MangaBall current API routes preserve saved title and chapter identities`() = runTest {
         val ctx = Context { request -> when {
             request.url.encodedPath.contains("/detail/") -> """{"data":{"id":"id","name":"Updated","tags":[],"author":[],"image":{},"ratings":{"rating_average":8.5}}}"""
-            request.url.encodedPath.endsWith("chapter-listing") -> """{"data":[{"id":"chapter","lang":"en","number":1,"volume":0,"name":"Chapter 1","group_name":"Team"}],"pagination":{"total_pages":1}}"""
+            request.url.encodedPath.endsWith("chapter-listing-by-title-id") -> """{"data":[{"id":"chapter","lang":"en","number":1,"volume":0,"name":"Chapter 1","group_name":"Team"}]}"""
             else -> """{"data":{"chapter":{"pages":["https://cdn.test/page.jpg"]}}}"""
         } }
         val parser = MangaBallParser.English(ctx)
@@ -67,7 +67,7 @@ internal class StableSourcePortsTest {
         assertEquals(saved.id, details.id)
         assertEquals(saved.url, details.url)
         assertEquals(0.85f, details.rating)
-        assertTrue(ctx.requests.all { it.url.host == "mangaball.com" })
+        assertTrue(ctx.requests.all { it.url.host == "mangaball.net" })
         assertTrue(ctx.requests.any { it.url.encodedPath == "/api/v1/title/detail/id" })
         val chapter = details.chapters!!.single()
         assertEquals(parser.generateUid("chapter"), chapter.id)
@@ -83,7 +83,7 @@ internal class StableSourcePortsTest {
         val manga = parser.getListPage(3, SortOrder.ALPHABETICAL, MangaListFilter(query = "a & b")).single()
         val request = ctx.requests.single()
         assertEquals("GET", request.method)
-        assertEquals("ru", request.url.queryParameter("language"))
+        assertEquals("ru", request.url.queryParameter("chapterLanguage"))
         assertEquals("asc", request.url.queryParameter("sort_order"))
         assertEquals("a & b", request.url.queryParameter("keyword"))
         assertEquals("3", request.url.queryParameter("page"))
@@ -91,15 +91,20 @@ internal class StableSourcePortsTest {
         assertTrue(manga.coverUrl!!.endsWith("/id/cover.jpg"))
     }
 
-    @Test fun `MangaBall chapters paginate deduplicate and retain canonical translation selection`() = runTest {
+    @Test fun `MangaBall complete chapter response deduplicates and retains canonical translation selection`() = runTest {
         val ctx = Context { request -> when {
             request.url.encodedPath.contains("/detail/") -> """{"data":{"id":"id","name":"Title"}}"""
-            request.url.queryParameter("page") == "1" -> """{"data":[{"id":"a","lang":"en","number":1,"group_name":"Team"}],"pagination":{"total_pages":2}}"""
-            else -> """{"data":[{"id":"a","lang":"en","number":1,"group_name":"Team"},{"id":"b","lang":"en","number":2,"group_name":"Team"},{"id":"other","lang":"fr","number":3}],"pagination":{"total_pages":2}}"""
+            else -> """{"data":[{"id":"a","lang":"en","number":1,"group_name":"Team"},
+                {"id":"duplicate","lang":"en","number":1,"group_name":"Other"},
+                {"id":"b","lang":"en","number":2,"group_name":"Team"},
+                {"id":"other","lang":"fr","number":3}]}"""
         } }
         val parser = MangaBallParser.English(ctx)
         assertEquals(listOf("a", "b"), parser.getDetails(manga(parser.source, "id")).chapters!!.map { it.url })
-        assertEquals(listOf("1", "2"), ctx.requests.filter { it.url.encodedPath.endsWith("chapter-listing") }.map { it.url.queryParameter("page") })
+        val chapterRequests = ctx.requests.filter { it.url.encodedPath.endsWith("chapter-listing-by-title-id") }
+        assertEquals(1, chapterRequests.size)
+        assertEquals("POST", chapterRequests.single().method)
+        assertEquals("id", requestJson(chapterRequests.single()).getString("title_id"))
     }
 
     @Test fun `Hanami uses verified Madara catalog AJAX and reader contracts`() = runTest {
