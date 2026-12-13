@@ -41,7 +41,7 @@ internal class OctoberStableRepairsTest {
         val chapter = details.chapters!!.single()
         assertEquals(parser.generateUid("/manga/fixture/chapter-1.5"), chapter.id)
         assertEquals("https://cdn.test/p.webp", parser.getPages(chapter.copy(url = "https://05.ikiru.wtf/manga/fixture/chapter-1.5/")).single().url)
-        assertTrue(ctx.requests.all { it.url.host == "v1.ikiru.wtf" })
+        assertTrue(ctx.requests.all { it.url.host == "v2.ikiru.wtf" })
         assertEquals("/api/v1/series/fixture/chapters/1.5", ctx.requests.last().url.encodedPath)
     }
 

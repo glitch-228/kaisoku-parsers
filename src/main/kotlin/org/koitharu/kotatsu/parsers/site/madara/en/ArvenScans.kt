@@ -53,10 +53,10 @@ import java.util.TimeZone
 internal class ArvenScans(context: MangaLoaderContext) :
 	PagedMangaParser(context, MangaParserSource.ARVENSCANS, pageSize = 24) {
 
-	override val configKeyDomain = ConfigKey.Domain("arvenscans.net")
+	override val configKeyDomain = ConfigKey.Domain("arventoons.com", "arvenscans.net")
 
 	private val apiDomain: String
-		get() = "api.$domain"
+		get() = "api.${if (domain == "arvenscans.net") "arventoons.com" else domain}"
 
 	override val availableSortOrders: Set<SortOrder> = EnumSet.of(
 		SortOrder.UPDATED,
@@ -130,13 +130,14 @@ internal class ArvenScans(context: MangaLoaderContext) :
 		dateFormat.timeZone = TimeZone.getTimeZone("UTC")
 		(listOf(first) + rest).flatMap { json ->
 			json.getJSONArray("data").mapJSONNotNull { parseChapter(it, dateFormat) }
-		}
+		}.sortedBy { it.number }
 	}
 
 	private suspend fun loadChaptersPage(workId: String, page: Int): JSONObject {
 		val url = api("works", workId, "chapters")
 			.addQueryParameter("page", page.toString())
 			.addQueryParameter("limit", "100")
+            .addQueryParameter("order", "desc")
 		return webClient.httpGet(url.build()).parseJson()
 	}
 

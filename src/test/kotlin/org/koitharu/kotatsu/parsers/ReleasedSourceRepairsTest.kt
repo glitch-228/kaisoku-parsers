@@ -88,7 +88,19 @@ internal class ReleasedSourceRepairsTest {
         val details = parser.getDetails(saved)
         assertEquals(saved.id, details.id); assertEquals(saved.url, details.url)
         assertEquals("/resolve/work/old-slug", ctx.requests.first().url.encodedPath)
-        assertEquals("https://api.arvenscans.net/uploads/page.jpg", parser.getPages(details.chapters!!.single()).single().url)
+        assertEquals("https://api.arventoons.com/uploads/page.jpg", parser.getPages(details.chapters!!.single()).single().url)
+    }
+
+    @Test fun `Arven retired preset routes to current API and custom mirrors stay independent`() = runTest {
+        for ((configured, expected) in listOf("arvenscans.net" to "api.arventoons.com", "custom.test" to "api.custom.test")) {
+            val ctx = Context(configured) { """{"images":["/uploads/page.jpg"]}""" }
+            val parser = ArvenScans(ctx)
+            val page = parser.getPages(chapter(parser.source,"chapter-id")).single()
+            assertEquals(configured,parser.domain)
+            assertEquals(expected,ctx.requests.single().url.host)
+            assertEquals("https://$expected/uploads/page.jpg",page.url)
+            assertEquals(parser.generateUid("chapter-id/0"),page.id)
+        }
     }
 
     @Test fun `YuriGarden tolerates missing order without changing source or chapter identity`() = runTest {
@@ -133,7 +145,7 @@ internal class ReleasedSourceRepairsTest {
     private fun manga(source: MangaSource, url: String) = Manga(42, "Saved", emptySet(), url, "https://fixture.test/",
         RATING_UNKNOWN, null, null, tags = emptySet(), state = null, authors = emptySet(), source = source)
     private fun chapter(source: MangaSource, url: String) = MangaChapter(1, "Chapter", 1f, 0, url, null, 0, null, source)
-    private class Context(private val body: (Request) -> String) : MangaLoaderContext() {
+    private class Context(private val configuredDomain: String? = null, private val body: (Request) -> String) : MangaLoaderContext() {
         val requests = CopyOnWriteArrayList<Request>(); var jsCalls = 0
         var js: String? = null; var lastJsUrl: String? = null
         override val cookieJar = CookieJar.NO_COOKIES
@@ -142,7 +154,11 @@ internal class ReleasedSourceRepairsTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(body(request).toResponseBody()).build()
         }.build()
-        override fun getConfig(source: MangaSource) = SourceConfigMock()
+        override fun getConfig(source: MangaSource) = object : org.koitharu.kotatsu.parsers.config.MangaSourceConfig {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T> get(key: org.koitharu.kotatsu.parsers.config.ConfigKey<T>): T =
+                if (key is org.koitharu.kotatsu.parsers.config.ConfigKey.Domain && configuredDomain != null) configuredDomain as T else key.defaultValue
+        }
         override fun getDefaultUserAgent() = "fixture"
         override suspend fun evaluateJs(script: String): String? { jsCalls++; return null }
         override suspend fun evaluateJs(baseUrl: String, script: String, timeout: Long): String? { jsCalls++; lastJsUrl = baseUrl; return js }

@@ -24,11 +24,11 @@ import java.util.*
 internal class Ikiru(context: MangaLoaderContext) :
 	AbstractMangaParser(context, MangaParserSource.IKIRU) {
 
-	override val configKeyDomain = ConfigKey.Domain("v1.ikiru.wtf", "09.ikiru.wtf", "06.ikiru.wtf", "05.ikiru.wtf")
+	override val configKeyDomain = ConfigKey.Domain("v2.ikiru.wtf", "v1.ikiru.wtf", "09.ikiru.wtf", "06.ikiru.wtf", "05.ikiru.wtf")
 
     private val apiDomain: String
         get() = when (domain) {
-            "05.ikiru.wtf", "06.ikiru.wtf", "09.ikiru.wtf" -> "v1.ikiru.wtf"
+            "v1.ikiru.wtf", "05.ikiru.wtf", "06.ikiru.wtf", "09.ikiru.wtf" -> "v2.ikiru.wtf"
             else -> domain
         }
 
