@@ -24,6 +24,7 @@ import org.koitharu.kotatsu.parsers.util.generateUid
 import org.koitharu.kotatsu.parsers.util.parseJson
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -178,16 +179,9 @@ internal class Chikari(context: MangaLoaderContext) :
         )
     }
 
-    private val detailsCacheLock = Any()
-    private val detailsCache = object : LinkedHashMap<String, Manga>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Manga>?): Boolean = size > 10
-    }
-
+    // The host repository owns detail caching and invalidation. An additional permanent cache here
+    // hid newly published chapters even after the user requested a refresh.
     override suspend fun getDetails(manga: Manga): Manga {
-        synchronized(detailsCacheLock) {
-            detailsCache[manga.url]?.let { return it }
-        }
-
         val result = try {
             coroutineScope {
                 val slug = manga.url.substringAfterLast("/")
@@ -253,13 +247,10 @@ internal class Chikari(context: MangaLoaderContext) :
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            return manga
+        } catch (error: Exception) {
+            throw error
         }
 
-        synchronized(detailsCacheLock) {
-            detailsCache[manga.url] = result
-        }
         return result
     }
 
@@ -280,58 +271,57 @@ internal class Chikari(context: MangaLoaderContext) :
 				?.toMutableList()
 				?: mutableListOf()
 
-			if (total > limit) {
-				val remaining = coroutineScope {
-					(limit until total step limit).map { offset ->
-						async {
-							webClient.httpGet(buildUrl(offset)).parseJson()
-								.optJSONArray("items")
-								?.let { parseChapterArray(it, slug) }
-								.orEmpty()
-						}
-					}.awaitAll()
-				}
-				remaining.forEach(chapters::addAll)
-			}
+
+            require(total in 0..20_000) { "Too many Chikari chapters" }
+            // Bound requests, retain every returned edition, and propagate cancellation.
+            for (offset in limit until total step limit) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val page = webClient.httpGet(buildUrl(offset)).parseJson().optJSONArray("items")
+                    ?: error("Missing Chikari chapter page")
+                require(page.length() > 0) { "Truncated Chikari chapter list" }
+                chapters.addAll(parseChapterArray(page, slug))
+                require(chapters.size <= 20_000) { "Too many Chikari editions" }
+            }
 
 			if (chapters.isNotEmpty()) {
-				return chapters.distinctBy { it.number }.sortedBy { it.number }
+				return chapters.distinctBy { it.id }.sortedBy { it.number }
 			}
 		} catch (e: CancellationException) {
-			throw e
-        } catch (_: Exception) {
-        }
-
-        if (detailsJson != null) {
-            val allChapters = mutableListOf<MangaChapter>()
-            detailsJson.optJSONArray("chapters_head")?.let { allChapters.addAll(parseChapterArray(it, slug)) }
-            detailsJson.optJSONArray("chapters_tail")?.let { allChapters.addAll(parseChapterArray(it, slug)) }
-            return allChapters.distinctBy { it.number }.sortedBy { it.number }
+            throw e
         }
         return emptyList()
     }
 
-    private fun parseChapterArray(array: JSONArray, slug: String): List<MangaChapter> {
-        return (0 until array.length()).mapNotNull { index ->
-            val ch = array.optJSONObject(index) ?: return@mapNotNull null
-            val number = ch.optDouble("number", 0.0).toFloat()
-            val title = ch.optString("title").takeIf { it.isNotEmpty() } ?: "Chapter $number"
-            val createdAt = parseDate(ch.optString("created_at"))
-            val chapterUrl = "/reader/$slug/$number".toAbsoluteUrl(domain)
-
-            MangaChapter(
-                id = generateUid("$slug-$number"),
-                url = chapterUrl,
-                title = title,
-                number = number,
-                volume = 0,
-                uploadDate = createdAt,
-                scanlator = null,
-                branch = null,
-                source = source,
-            )
-        }.sortedBy { it.number }
-    }
+    private fun parseChapterArray(array: JSONArray, slug: String): List<MangaChapter> = buildList {
+        require(array.length() <= 20_000) { "Too many Chikari chapters" }
+        for (index in 0 until array.length()) {
+            val chapter = array.optJSONObject(index) ?: continue
+            val raw = chapter.opt("number")
+            val isOneshot = raw == null || raw == JSONObject.NULL
+            val number = if (isOneshot) 0f else chapter.optDouble("number").toFloat()
+            require(number.isFinite()) { "Invalid Chikari chapter number" }
+            // Keep the existing Float identity/URL recipe for the default edition, including .0.
+            val token = if (isOneshot) "oneshot" else number.toString()
+            val url = "/reader/$slug/$token".toAbsoluteUrl(domain)
+            val title = chapter.optString("title").takeIf { it.isNotBlank() }
+                ?: if (isOneshot) "Oneshot" else "Chapter $number"
+            val base = MangaChapter(generateUid("$slug-$token"), title, number, 0, url, null,
+                parseDate(chapter.optString("created_at")), null, source)
+            add(base)
+            require(size <= 20_000) { "Too many Chikari editions" }
+            val scans = chapter.optJSONArray("scans") ?: continue
+            require(scans.length() <= 100) { "Too many Chikari editions" }
+            // Keep the legacy default path usable; named editions are separate source-owned choices.
+            require(size + scans.length() <= 20_000) { "Too many Chikari editions" }
+            if (scans.length() > 1) for (scanIndex in 0 until scans.length()) {
+                val scan = scans.optJSONObject(scanIndex) ?: continue
+                val scanSlug = scan.optString("slug").takeIf { it.isNotBlank() } ?: continue
+                add(base.copy(id = generateUid("$slug-$token-$scanSlug"),
+                    url = url.toHttpUrl().newBuilder().addQueryParameter("scan", scanSlug).build().toString(),
+                    scanlator = scan.optString("name").takeIf { it.isNotBlank() }, branch = scanSlug))
+            }
+        }
+    }.sortedBy { it.number }
 
     private fun parseDate(dateStr: String): Long =
         try {
@@ -342,11 +332,15 @@ internal class Chikari(context: MangaLoaderContext) :
 
     override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
         try {
-            val segments = chapter.url.trimEnd('/').split('/')
-            if (segments.size < 2) return emptyList()
-            val slug = segments[segments.size - 2]
-            val number = segments[segments.size - 1]
-            val response = webClient.httpGet("https://$domain/api/series/$slug/chapters/$number").parseJson()
+            val link = chapter.url.toHttpUrl()
+            val segments = link.pathSegments.filter(String::isNotEmpty)
+            require(segments.size == 3 && segments[0] == "reader") { "Invalid Chikari chapter URL" }
+            val slug = segments[1]
+            val token = segments[2].toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: segments[2]
+            val request = "https://$domain/api/series".toHttpUrl().newBuilder()
+                .addPathSegment(slug).addPathSegment("chapters").addPathSegment(token)
+            link.queryParameter("scan")?.let { request.addQueryParameter("scan", it) }
+            val response = webClient.httpGet(request.build()).parseJson()
             val pagesArray = response.optJSONArray("pages") ?: return emptyList()
 
             return (0 until pagesArray.length()).map { i ->
