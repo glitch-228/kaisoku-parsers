@@ -37,6 +37,16 @@ internal class ToonkotsuMigrationTest {
     }
 
     @Test
+    fun `chapter strings retain escaped quotes backslashes and nested bracket characters`() = runTest {
+        val title = "A \"quoted\" [chapter] {with} \\ a path"
+        val parser = Toonkotsu(Context(chapterTitle = title))
+        val listed = parser.getList(0, SortOrder.UPDATED, MangaListFilter()).single()
+        val chapters = parser.getDetails(listed).chapters.orEmpty()
+        assertEquals(2, chapters.size)
+        assertEquals("Chapter 1: $title", chapters.first { it.branch == "Alpha" }.title)
+    }
+
+    @Test
     fun `previous catalogue requires manual relink without mutating or fetching saved records`() {
         val context = Context()
         val parser = Toonkotsu(context)
@@ -56,7 +66,7 @@ internal class ToonkotsuMigrationTest {
         assertThrows(ParseException::class.java) { runTest { parser.getPages(chapter) } }
     }
 
-    private class Context(val pageCount: Int = 2) : MangaLoaderContext() {
+    private class Context(val pageCount: Int = 2, val chapterTitle: String = "") : MangaLoaderContext() {
         var requests = 0
         override val cookieJar = CookieJar.NO_COOKIES
         override val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
@@ -65,7 +75,7 @@ internal class ToonkotsuMigrationTest {
             val body = when {
                 request.url.encodedPath == "/browse" -> """<article class='card'><a href='/manga/new-id'><span class='name-en'>Example</span></a></article>"""
                 request.url.encodedPath.startsWith("/read/") -> flight(JSONObject().put("chapter",JSONObject().put("pages",pageCount)))
-                else -> flight("""{"heads":["edition-a~","edition-b~"],"names":["Alpha","Beta"],"chapters":[{"id":"0|ch0001","label":"Ch. 1","groups":[0]},{"id":"1|ch0001","label":"Ch. 1","groups":[1]}]}""")
+                else -> flight("""{"heads":["edition-a~","edition-b~"],"names":["Alpha","Beta"],"chapters":[{"id":"0|ch0001","label":"Ch. 1","title":${JSONObject.quote(chapterTitle)},"groups":[0]},{"id":"1|ch0001","label":"Ch. 1","groups":[1]}]}""")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Fixture")
                 .body(body.toResponseBody("text/html".toMediaType())).build()

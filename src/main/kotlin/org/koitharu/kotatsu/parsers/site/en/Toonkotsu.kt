@@ -421,13 +421,33 @@ internal class Toonkotsu(context: MangaLoaderContext) :
 		return parseJsonAt(flight, index + marker.length)
 	}
 
-	private fun parseJsonAt(text: String, index: Int): Any? =
-		runCatching {
-            java.io.StringReader(text).use { reader ->
-                require(reader.skip(index.toLong()) == index.toLong())
-                JSONTokener(reader).nextValue()
+    private fun parseJsonAt(text: String, index: Int): Any? {
+        var start = index
+        while (start < text.length && text[start].isWhitespace()) start++
+        if (start >= text.length || text[start] !in "[{") return null
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        for (cursor in start until text.length) {
+            val char = text[cursor]
+            if (quoted) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == '"' -> quoted = false
+                }
+            } else {
+                when (char) {
+                    '"' -> quoted = true
+                    '[', '{' -> if (++depth > 64) return null
+                    ']', '}' -> if (--depth == 0) {
+                        return runCatching { JSONTokener(text.substring(start, cursor + 1)).nextValue() }.getOrNull()
+                    }
+                }
             }
-        }.getOrNull()
+        }
+        return null
+    }
 
 	private fun findChaptersIndex(flight: String): Int? {
         var from = 0
