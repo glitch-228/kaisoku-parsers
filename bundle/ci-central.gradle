@@ -1,0 +1,30 @@
+// CI-only repository preference, shared by parser and disposable-host builds.
+def central = 'https://repo1.maven.org/maven2'
+gradle.beforeSettings { settings ->
+    settings.pluginManagement.repositories.maven {
+        name = 'KaisokuCiCentral'
+        url = central
+        content { includeGroupByRegex('org\\.jetbrains.*') }
+    }
+    settings.dependencyResolutionManagement.repositories.maven {
+        name = 'KaisokuCiCentral'
+        url = central
+        content {
+            excludeGroupByRegex('androidx.*')
+            excludeGroupByRegex('com\\.android.*')
+            excludeGroupByRegex('com\\.google\\.android.*')
+        }
+    }
+}
+gradle.settingsEvaluated { settings ->
+    // buildSrc has no explicit plugin repositories; preserve its default portal fallback.
+    if (settings.pluginManagement.repositories.size() == 1) {
+        settings.pluginManagement.repositories.gradlePluginPortal()
+    }
+}
+gradle.beforeProject { project ->
+    project.buildscript.repositories.maven { url = central }
+    if (project.name == 'buildSrc') {
+        project.repositories.maven { url = central }
+    }
+}
