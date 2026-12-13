@@ -3,10 +3,12 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 import source_modules as modules
@@ -14,6 +16,20 @@ import publish_source_feed as publisher
 import source_release_gate as gate
 
 class SourceModuleContractsTest(unittest.TestCase):
+ def test_release_archive_ignores_file_order_timestamps_and_host_compressor(self):
+  with tempfile.TemporaryDirectory() as name:
+   root=Path(name);first=root/'classes.dex';second=root/'classes2.dex'
+   first.write_bytes(b'dex\n035\0'+bytes(range(256))*8);second.write_bytes(b'second dex')
+   left=root/'left.zip';right=root/'right.zip'
+   modules.write_dex_archive(left,[second,first])
+   os.utime(first,(123456,123456));os.utime(second,(987654,987654))
+   with mock.patch.object(zipfile.zlib,'compressobj',side_effect=AssertionError('Host compressor was used')):
+    modules.write_dex_archive(right,[first,second])
+   self.assertEqual(left.read_bytes(),right.read_bytes())
+   with zipfile.ZipFile(right) as archive:
+    self.assertEqual(archive.namelist(),['classes.dex','classes2.dex'])
+    self.assertEqual(archive.read('classes.dex'),first.read_bytes())
+    self.assertEqual(archive.read('classes2.dex'),second.read_bytes())
  def test_role_ownership_excludes_host_sdk_and_extensions(self):
   for name in ['org/koitharu/kotatsu/parsers/modules/api/SourceModuleV2', 'org/koitharu/kotatsu/parsers/model/Manga',
                'okhttp3/OkHttpClient', 'eu/kanade/tachiyomi/source/Source']:

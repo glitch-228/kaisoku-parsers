@@ -46,6 +46,16 @@ def contract():
     digest.update(json.dumps(runtime, sort_keys=True, separators=(',', ':')).encode())
     return 'kaisoku-module-v2:' + digest.hexdigest()
 
+def write_dex_archive(archive, dex):
+    # Stored entries keep release bytes independent of the host's zlib implementation.
+    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_STORED) as output:
+        for file in sorted(dex, key=lambda path: path.name):
+            info = zipfile.ZipInfo(file.name, (1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            output.writestr(info, file.read_bytes())
+
 def run(args):
     if args.action == 'generate-api':
         target = args.out / (PACKAGE + 'NativeModuleApiV2.kt')
@@ -101,10 +111,7 @@ def run(args):
     dex = sorted(dex_dir.glob('classes*.dex'), key=lambda file: 1 if file.name == 'classes.dex' else int(file.stem[7:]))
     assert 1 <= len(dex) <= 8 and sum(file.stat().st_size for file in dex) <= 32*1024*1024
     archive = args.out/f'{args.kind}-{args.version}.zip'
-    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
-        for file in dex:
-            info = zipfile.ZipInfo(file.name, (1980,1,1,0,0,0)); info.compress_type = zipfile.ZIP_DEFLATED
-            output.writestr(info, file.read_bytes())
+    write_dex_archive(archive, dex)
     assert archive.stat().st_size <= 16*1024*1024
     catalogue = []
     if args.kind == 'sources':

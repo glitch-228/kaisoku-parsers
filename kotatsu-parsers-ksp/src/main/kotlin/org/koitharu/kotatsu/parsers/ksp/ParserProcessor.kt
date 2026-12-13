@@ -93,6 +93,7 @@ class ParserProcessor(
         val visitor = ParserVisitor(sourcesWriter, factoryWriter)
         val totalCount = symbols
             .filter { it is KSClassDeclaration && it.validate() }
+            .sortedBy { (it as KSClassDeclaration).qualifiedName?.asString() }
             .onEach { it.accept(visitor, Unit) }
             .count()
 
