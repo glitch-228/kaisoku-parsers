@@ -84,7 +84,7 @@ jobs:
         run: |
           mkdir -p build/hostAcceptance
           cp "$RUNNER_TEMP/host-emulator.log" build/hostAcceptance/ 2>/dev/null || true
-          adb -s emulator-5574 logcat -d -b crash > build/hostAcceptance/crashes.txt 2>&1 || true
+          timeout 20 adb -s emulator-5574 logcat -d -b crash > build/hostAcceptance/crashes.txt 2>&1 || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
