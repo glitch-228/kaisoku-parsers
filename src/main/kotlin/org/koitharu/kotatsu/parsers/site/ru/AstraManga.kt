@@ -53,6 +53,7 @@ internal class AstraManga(
 	override val filterCapabilities: MangaListFilterCapabilities
 		get() = MangaListFilterCapabilities(
 			isMultipleTagsSupported = true,
+			isTagsExclusionSupported = true,
 			isSearchSupported = true,
 			isSearchWithFiltersSupported = true,
 		)
@@ -78,15 +79,23 @@ internal class AstraManga(
 			.addQueryParameter("size", PAGE_SIZE.toString())
 			.apply {
 				filter.query?.trim()?.takeIf { it.isNotEmpty() }?.let {
-					addQueryParameter("query", it)
+					addQueryParameter("q", it)
 				}
 				addQueryParameter("sort", order.toApiSort())
 				filter.states.mapNotNull { it.toApiStatus() }.forEach {
 					addQueryParameter("status", it)
 				}
-				filter.tags.forEach {
-					addQueryParameter("genres", it.key)
+				fun addFilters(values: Set<MangaTag>, prefix: String) {
+					val (tags, genres) = values.partition { it.key.startsWith("tag:") }
+					if (genres.isNotEmpty()) addQueryParameter(prefix + "genres", genres.joinToString(",") {
+						LEGACY_GENRES[it.key] ?: it.key
+					})
+					if (tags.isNotEmpty()) addQueryParameter(prefix + "tags", tags.joinToString(",") {
+						it.key.removePrefix("tag:")
+					})
 				}
+				addFilters(filter.tags, "")
+				addFilters(filter.tagsExclude, "exclude_")
 			}
 			.build()
 		return webClient.httpGet(url, getRequestHeaders())
@@ -98,7 +107,7 @@ internal class AstraManga(
 	}
 
 	override suspend fun getDetails(manga: Manga): Manga {
-		val slug = manga.url.substringAfterLast('/').takeIf { it.isNotEmpty() } ?: return manga
+		val slug = manga.url.trimEnd('/').substringAfterLast('/').takeIf { it.isNotEmpty() } ?: return manga
 		val title = webClient.httpGet("$API_URL/titles/$slug", getRequestHeaders())
 			.parseJson()
 			.optJSONObject("data")
@@ -115,9 +124,10 @@ internal class AstraManga(
 				coverUrl = coverUrl,
 				description = title.getStringOrNull("description"),
 				state = title.getStringOrNull("status").toMangaState(),
-				tags = title.optJSONArray("genres").toTags(),
+				tags = title.toTags(),
 			)
-		val chapters = webClient.httpGet("$API_URL/branches/${branch.optInt("id")}/chapters", getRequestHeaders())
+		val size = branch.optInt("count_chapters").coerceIn(100, 10000)
+		val chapters = webClient.httpGet("$API_URL/branches/${branch.optInt("id")}/chapters?size=$size", getRequestHeaders())
 			.parseJson()
 			.optJSONObject("data")
 			?.optJSONArray("items")
@@ -131,7 +141,7 @@ internal class AstraManga(
 			description = title.getStringOrNull("description"),
 			state = title.getStringOrNull("status").toMangaState(),
 			chapters = chapters,
-			tags = title.optJSONArray("genres").toTags(),
+			tags = title.toTags(),
 		)
 	}
 
@@ -206,11 +216,14 @@ internal class AstraManga(
 		)
 	}
 
-	private fun JSONArray?.toTags(): Set<MangaTag> {
+	private fun JSONObject.toTags() =
+		optJSONArray("genres").toTags("") + optJSONArray("tags").toTags("tag:")
+
+	private fun JSONArray?.toTags(prefix: String): Set<MangaTag> {
 		return this?.mapJSONToSet {
 			MangaTag(
 				title = it.getStringOrNull("name").orEmpty(),
-				key = it.getStringOrNull("slug").orEmpty(),
+				key = (it.getStringOrNull("id") ?: it.getStringOrNull("slug"))?.let { key -> prefix + key }.orEmpty(),
 				source = source,
 			)
 		}.orEmpty().filterTo(LinkedHashSet()) { it.title.isNotEmpty() && it.key.isNotEmpty() }
@@ -243,7 +256,7 @@ internal class AstraManga(
 		SortOrder.UPDATED -> "-updated_at"
 		SortOrder.NEWEST -> "-created_at"
 		SortOrder.RATING -> "-rating"
-		SortOrder.ALPHABETICAL -> "-name"
+		SortOrder.ALPHABETICAL -> "name"
 		else -> "-popularity"
 	}
 
@@ -263,15 +276,30 @@ internal class AstraManga(
 		private const val SITE_URL = "https://astramanga.org"
 
 		private val DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+		private val LEGACY_GENRES = mapOf(
+			"action" to "63", "adventure" to "42", "drama" to "18", "fantasy" to "61",
+			"romance" to "46", "horror" to "58", "comedy" to "25", "isekai" to "20",
+		)
 		private val GENRES = listOf(
-			"Action" to "action",
-			"Adventure" to "adventure",
-			"Drama" to "drama",
-			"Fantasy" to "fantasy",
-			"Romance" to "romance",
-			"Horror" to "horror",
-			"Comedy" to "comedy",
-			"Isekai" to "isekai",
+			"Аниме" to "1", "Антиутопия" to "2", "Апокалиптический" to "3", "Арт" to "4",
+			"Безумие" to "5", "Боевик" to "6", "Боевые искусства" to "7", "Вестерн" to "8",
+			"Военное" to "9", "Выживание" to "10", "Гарем" to "11", "Героическое фэнтези" to "12",
+			"Гуро" to "13", "Гэг-юмор" to "14", "Детектив" to "15", "Детское" to "16",
+			"Дзёсей" to "17", "Драма" to "18", "Завоевание мира" to "19", "Исекай" to "20",
+			"Искусство" to "21", "Исторический" to "22", "Киберпанк" to "23", "Кодомо" to "24",
+			"Комедия" to "25", "Космос" to "26", "Криминал / Преступники" to "27",
+			"Кулинария" to "28", "Культивация" to "29", "Литрес" to "30",
+			"Махо-сёдзё" to "31", "Меха" to "32", "Мистика" to "33", "Мифология" to "34",
+			"Мурим" to "35", "Научная фантастика" to "36", "Обратный Гарем" to "37",
+			"Омегаверс" to "38", "Пародия" to "39", "Повседневность" to "40",
+			"Постапокалипсис" to "41", "Приключения" to "42", "Психология" to "43",
+			"Регрессия" to "44", "Рисование" to "45", "Романтика" to "46",
+			"Самурайский боевик" to "47", "Сверхъестественное" to "48", "Сёдзе" to "49",
+			"Сёнен" to "50", "Спорт" to "51", "Средневековье" to "52", "Стимпанк" to "53",
+			"Сэйнэн" to "54", "Сянься" to "55", "Трагедия" to "56", "Триллер" to "57",
+			"Ужасы" to "58", "Фантастика" to "59", "Философия" to "60", "Фэнтези" to "61",
+			"Школьная жизнь" to "62", "Экшен" to "63", "Элементы юмора" to "64",
+			"Юмор" to "65", "Образовательная литература" to "131"
 		)
 	}
 }

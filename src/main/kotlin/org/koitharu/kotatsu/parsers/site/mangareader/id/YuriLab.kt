@@ -1,6 +1,5 @@
 package org.koitharu.kotatsu.parsers.site.mangareader.id
 
-import org.jsoup.nodes.Document
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.nodes.Element
@@ -16,7 +15,8 @@ import java.util.*
 internal class YuriLab(context: MangaLoaderContext) :
     PagedMangaParser(context, MangaParserSource.YURILAB, pageSize = 30, searchPageSize = 30) {
 
-    override val configKeyDomain = ConfigKey.Domain("yurilabs.my.id")
+    override val configKeyDomain = ConfigKey.Domain("yurilab.top", "yurilabs.my.id")
+    private val requestDomain get() = if (domain == "yurilabs.my.id") "yurilab.top" else domain
 
     override val sourceLocale: Locale = Locale.ENGLISH
 
@@ -47,7 +47,7 @@ internal class YuriLab(context: MangaLoaderContext) :
 
     private suspend fun getOrCreateTagMap(): Map<String, MangaTag> {
         tagCache?.let { return it }
-        val url = "https://$domain/?s=&post_type=wp-manga"
+        val url = "https://$requestDomain/?s=&post_type=wp-manga"
         val docs = webClient.httpGet(url).parseHtml()
         val genreLinks = docs.select(".genres-filter .dropdown-menu a[href*='genre=']")
         val map = mutableMapOf<String, MangaTag>()
@@ -67,60 +67,36 @@ internal class YuriLab(context: MangaLoaderContext) :
     }
 
     override suspend fun getListPage(page: Int, order: SortOrder, filter: MangaListFilter): List<Manga> {
-        val url = buildString {
-            append("https://")
-            append(domain)
-
-            if (!filter.query.isNullOrEmpty()) {
-                append("/?s=")
-                append(filter.query.urlEncoded())
-                append("&post_type=wp-manga")
-                if (page > 1) {
-                    append("&paged=")
-                    append(page)
+        val url = "https://$requestDomain/".toHttpUrl().newBuilder().apply {
+            if (page > 1) addPathSegments("page/$page/")
+            addQueryParameter("s", filter.query.orEmpty().trim())
+            addQueryParameter("post_type", "wp-manga")
+            filter.tags.forEach { addQueryParameter("genre[]", it.key) }
+            if (filter.tags.size > 1) addQueryParameter("op", "1")
+            for (state in filter.states) {
+                val key = when (state) {
+                    MangaState.ONGOING -> "on-going"
+                    MangaState.FINISHED -> "end"
+                    MangaState.ABANDONED -> "canceled"
+                    MangaState.PAUSED -> "on-hold"
+                    MangaState.UPCOMING -> "upcoming"
+                    else -> continue
                 }
-            } else {
-                if (page > 1) {
-                    append("/page/")
-                    append(page)
-                    append("/?s&post_type=wp-manga")
-                } else {
-                    append("/?s&post_type=wp-manga")
-                }
-                if (filter.tags.isNotEmpty()) {
-                    append("&genre=")
-                    append(filter.tags.first().key)
-                }
-                filter.states.oneOrThrowIfMany()?.let { state ->
-                    append("&status=")
-                    append(
-                        when (state) {
-                            MangaState.ONGOING -> "on-going"
-                            MangaState.FINISHED -> "end"
-                            MangaState.ABANDONED -> "canceled"
-                            MangaState.PAUSED -> "on-hold"
-                            else -> return@let
-                        },
-                    )
-                }
-                append("&m_orderby=")
-                append(
-                    when (order) {
-                        SortOrder.ALPHABETICAL -> "alphabet"
-                        SortOrder.NEWEST -> "new-manga"
-                        SortOrder.POPULARITY -> "trending"
-                        SortOrder.UPDATED -> "latest"
-                        SortOrder.RELEVANCE -> ""
-                        else -> "latest"
-                    },
-                )
+                addQueryParameter("status[]", key)
             }
-        }
+            addQueryParameter("m_orderby", when (order) {
+                SortOrder.ALPHABETICAL -> "alphabet"
+                SortOrder.NEWEST -> "new-manga"
+                SortOrder.POPULARITY -> "views"
+                SortOrder.UPDATED -> "latest"
+                else -> ""
+            })
+        }.build()
 
         val docs = webClient.httpGet(url).parseHtml()
         return docs.select(".manga__item").mapNotNull { item ->
             val a = item.selectFirst("a") ?: return@mapNotNull null
-            val titleEl = item.selectFirst("h2 a") ?: item.selectFirst("a")
+            val titleEl = item.selectFirst(".post-title h2, .post-title h3, h2 a") ?: item.selectFirst("a")
             val imgEl = item.selectFirst(".manga__thumb img")
             Manga(
                 id = generateUid(a.attrAsRelativeUrl("href")),
@@ -140,7 +116,7 @@ internal class YuriLab(context: MangaLoaderContext) :
     }
 
     override suspend fun getDetails(manga: Manga): Manga {
-        val docs = webClient.httpGet(manga.url.toAbsoluteUrl(domain)).parseHtml()
+        val docs = webClient.httpGet(manga.url.toAbsoluteUrl(requestDomain)).parseHtml()
 
         val description = docs.selectFirst(".description-summary p")?.textOrNull()
             ?: docs.selectFirst(".summary__content p")?.textOrNull()
@@ -183,7 +159,7 @@ internal class YuriLab(context: MangaLoaderContext) :
             ?: docs.selectFirst("title")?.text()?.substringBefore(" - ")?.trim()
             ?: manga.title
 
-        val chapters = loadChapters(manga.url.toAbsoluteUrl(domain), docs)
+        val chapters = loadChapters(manga.url.toAbsoluteUrl(requestDomain))
 
         return manga.copy(
             title = title,
@@ -197,11 +173,12 @@ internal class YuriLab(context: MangaLoaderContext) :
 
     private val selectChapter = "ul.version-chap li.wp-manga-chapter"
 
-    private suspend fun loadChapters(mangaUrl: String, document: Document): List<MangaChapter> {
+    private suspend fun loadChapters(mangaUrl: String): List<MangaChapter> {
         val allChapters = mutableListOf<MangaChapter>()
+        val seen = hashSetOf<String>()
         var t = 1
 
-        while (true) {
+        while (t <= 100) {
             val ajaxUrl = mangaUrl.removeSuffix('/') + "/ajax/chapters/?t=$t"
             val ajaxDocs = webClient.httpPost(
                 ajaxUrl.toHttpUrl(),
@@ -212,7 +189,7 @@ internal class YuriLab(context: MangaLoaderContext) :
             val pageChapters = ajaxDocs.select(selectChapter).mapNotNull { li ->
                 val a = li.selectFirst("a") ?: return@mapNotNull null
                 val href = a.attrAsRelativeUrl("href")
-                if (href.isBlank() || href == "#") return@mapNotNull null
+                if (href.isBlank() || href == "#" || !seen.add(href)) return@mapNotNull null
                 val name = a.ownText().nullIfEmpty() ?: a.selectFirst("p")?.textOrNull()
                     ?: "Chapter ${allChapters.size + 1}"
                 MangaChapter(
@@ -229,6 +206,7 @@ internal class YuriLab(context: MangaLoaderContext) :
             }
 
             if (pageChapters.isEmpty()) break
+            check(t < 100) { "Too many chapter pages" }
             allChapters.addAll(pageChapters)
             t++
         }
@@ -242,7 +220,7 @@ internal class YuriLab(context: MangaLoaderContext) :
     private val selectPage = "div#readerarea img, .reading-content img, .page-break img"
 
     override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
-        val chapterUrl = chapter.url.toAbsoluteUrl(domain)
+        val chapterUrl = chapter.url.toAbsoluteUrl(requestDomain)
         val docs = webClient.httpGet(chapterUrl).parseHtml()
 
         // Check for encrypted image content (wp-manga-protector)

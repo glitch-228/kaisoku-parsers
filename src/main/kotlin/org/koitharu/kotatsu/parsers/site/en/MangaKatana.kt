@@ -1,5 +1,9 @@
 package org.koitharu.kotatsu.parsers.site.en
 
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaSourceParser
@@ -54,8 +58,9 @@ internal class MangaKatana(context: MangaLoaderContext) :
 				append("https://")
 				append(domain)
 				if (page > 1) append("/page/").append(page)
-				append("/?search=1&q=")
+				append("/?search=")
 				append(filter.query.urlEncoded())
+				append("&search_by=m_name")
 			}
 
 			else -> buildString {
@@ -94,7 +99,46 @@ internal class MangaKatana(context: MangaLoaderContext) :
 			}
 		}
 		val doc = webClient.httpGet(url).parseHtml()
+		if (page == 1 && !filter.query.isNullOrBlank()) {
+			val location = doc.location().toHttpUrlOrNull()
+			if (location != null && location.pathSegments.size == 2 && location.isTitleLink()) {
+				val book = doc.selectFirst("div#single_book")
+				val title = book?.selectFirst("h1")?.textOrNull()
+				if (title != null) {
+					val path = location.encodedPath
+					return listOf(Manga(
+						id = generateUid(path), url = path, publicUrl = path.toAbsoluteUrl(domain),
+						title = title, altTitles = emptySet(), rating = RATING_UNKNOWN,
+						coverUrl = book.selectFirst("div.cover img")?.attrAsAbsoluteUrlOrNull("src"),
+						contentRating = null, tags = emptySet(), state = null, authors = emptySet(), source = source,
+					))
+				}
+			}
+		}
 		return parseMangaList(doc)
+	}
+
+	override fun intercept(chain: Interceptor.Chain): Response {
+		val response = chain.proceed(chain.request())
+		val contentType = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+		if (!response.isSuccessful || contentType != "application/octet-stream") return response
+		val imageType = when (chain.request().url.encodedPath.substringAfterLast('.', "").lowercase()) {
+			"jpg", "jpeg" -> "image/jpeg"
+			"png" -> "image/png"
+			"webp" -> "image/webp"
+			"gif" -> "image/gif"
+			"avif" -> "image/avif"
+			else -> return response
+		}
+		return response.newBuilder().header("Content-Type", imageType).build()
+	}
+
+	private fun HttpUrl.isTitleLink() = host.removePrefix("www.") == domain &&
+		pathSegments.firstOrNull() == "manga" && !pathSegments.getOrNull(1).isNullOrBlank()
+
+	override suspend fun resolveLink(resolver: LinkResolver, link: HttpUrl): Manga? {
+		if (!link.isTitleLink()) return null
+		return resolver.resolveManga(this, url = "/manga/${link.encodedPathSegments[1]}")
 	}
 
 	private fun parseMangaList(doc: Document): List<Manga> {

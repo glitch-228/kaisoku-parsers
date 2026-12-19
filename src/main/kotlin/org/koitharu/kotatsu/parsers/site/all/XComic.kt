@@ -1,5 +1,6 @@
 package org.koitharu.kotatsu.parsers.site.all
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,6 +12,7 @@ import org.koitharu.kotatsu.parsers.core.PagedMangaParser
 import org.koitharu.kotatsu.parsers.exception.GraphQLException
 import org.koitharu.kotatsu.parsers.exception.ParseException
 import org.koitharu.kotatsu.parsers.model.*
+import org.koitharu.kotatsu.parsers.util.LinkResolver
 import org.koitharu.kotatsu.parsers.util.generateUid
 import org.koitharu.kotatsu.parsers.util.parseHtml
 import org.koitharu.kotatsu.parsers.util.parseJson
@@ -77,9 +79,33 @@ internal class XComic(context: MangaLoaderContext) :
         }
     }
 
+    internal fun titleKey(link: HttpUrl): String? {
+        if (link.host.removePrefix("www.") != domain) return null
+        val path = link.pathSegments.dropLastWhile { it.isEmpty() }
+        if (path.size != 2 || path.first() != "title") return null
+        val id = path.last().substringBefore('-').takeIf(TITLE_ID::matches) ?: return null
+        val languages = LANGUAGE_PARAMS.flatMap { link.queryParameterValues(it) }
+            .flatMap { it.orEmpty().split(',') }.map { it.trim().lowercase(Locale.ROOT).replace('-', '_') }
+            .filter { it.isNotEmpty() }.distinct()
+        if (languages.isEmpty()) return id
+        val language = languages.singleOrNull()?.takeIf { it in LANGUAGES } ?: return null
+        return "$id:$language"
+    }
+
+    override suspend fun resolveLink(resolver: LinkResolver, link: HttpUrl): Manga? {
+        val key = titleKey(link) ?: return null
+        // A second unfiltered search could silently switch the selected language to English.
+        return getDetails(Manga(
+            id = generateUid(key), url = key, publicUrl = link.toString(), title = key.substringBefore(':'),
+            altTitles = emptySet(), rating = RATING_UNKNOWN, contentRating = null, coverUrl = null,
+            tags = emptySet(), authors = emptySet(), state = null, source = source,
+        ))
+    }
+
     override suspend fun getDetails(manga: Manga): Manga {
         val parts = manga.url.split(':', limit = 3)
         val id = parts[0]
+        if (!TITLE_ID.matches(id)) throw ParseException("Invalid XCOMIC title link", manga.publicUrl)
         val language = parts.getOrNull(1)?.ifEmpty { null }
         val title = query(TITLE, JSONObject().put("id", id)).getJSONObject("get_title_titleNode")
             .getJSONObject("data")
@@ -224,6 +250,8 @@ internal class XComic(context: MangaLoaderContext) :
     }
 
     private companion object {
+        val TITLE_ID = Regex("[a-zA-Z0-9_]+")
+        val LANGUAGE_PARAMS = listOf("tl", "translated_langs", "incTLangs", "translated_languages", "lang")
         val CHAPTER_COUNT = Regex("([0-9,]+) chapters")
         val LANGUAGES = mapOf(
             "en" to setOf("🇬🇧", "🇺🇸"), "fr" to setOf("🇫🇷"), "de" to setOf("🇩🇪"),

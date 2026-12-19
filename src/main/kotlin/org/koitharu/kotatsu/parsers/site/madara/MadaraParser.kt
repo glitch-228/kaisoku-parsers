@@ -708,6 +708,7 @@ internal abstract class MadaraParser(
 	protected open val selectBodyPage = "div.main-col-inner div.reading-content"
 	protected open val selectPage = "div.page-break, div.page-box"
 	protected open val selectRequiredLogin = ".content-blocked, .login-required"
+	protected open fun pageImageUrl(img: Element): String = img.requireSrc()
 
 	override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
 		val fullUrl = chapter.url.toAbsoluteUrl(domain)
@@ -723,7 +724,7 @@ internal abstract class MadaraParser(
 				)
 				return root.select(selectPage).flatMap { div ->
 					div.selectOrThrow("img").map { img ->
-						val url = img.requireSrc().toRelativeUrl(domain)
+						val url = pageImageUrl(img).toRelativeUrl(domain)
 						MangaPage(
 							id = generateUid(url),
 							url = url,

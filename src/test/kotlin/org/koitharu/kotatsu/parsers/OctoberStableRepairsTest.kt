@@ -104,10 +104,18 @@ internal class OctoberStableRepairsTest {
         }
     }
 
-    @Test fun `Timeless fallback excludes unrelated non latest cards`() = runTest {
-        val ctx = Context { """<div class='grid'><div class='group latest-poster'><a href='/series/keep'><h3>Keep</h3></a></div><div class='group'><a href='/series/no'><h3>Unrelated</h3></a></div></div>""" }
+    @Test fun `Timeless only includes series cards and routes old settings to current domain`() = runTest {
+        val ctx = Context("timelesstoons.org") {
+            JSONObject().put("html", """
+                <a href="/keep" data-type="manga" data-status="ongoing"><h2>Keep</h2></a>
+                <a href="/no"><h2>Unrelated</h2></a>
+            """.trimIndent()).toString()
+        }
         val parser = TimelessToons(ctx)
-        assertEquals(listOf("/series/keep"), parser.getList(SortOrder.UPDATED, MangaListFilter()).map { it.url })
+        val listed = parser.getList(0, SortOrder.UPDATED, MangaListFilter()).single()
+        assertEquals("/series/keep/", listed.url)
+        assertEquals(parser.generateUid(listed.url), listed.id)
+        assertEquals("timelesstoons.net", ctx.requests.single().url.host)
     }
 
     @Test fun `Manhwa18 native details parse short and long years equally`() = runTest {

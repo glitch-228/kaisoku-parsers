@@ -1,5 +1,6 @@
 package org.koitharu.kotatsu.parsers.site.ru
 
+import okhttp3.HttpUrl
 import androidx.collection.ArrayMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,6 +140,12 @@ internal class AComics(context: MangaLoaderContext) :
         return@withLock tagMap
     }
 
+    override suspend fun resolveLink(resolver: LinkResolver, link: HttpUrl): Manga? {
+        if (link.host.removePrefix("www.") != domain) return null
+        val slug = link.encodedPathSegments.firstOrNull()?.takeIf { it.startsWith("~") && it.length > 1 } ?: return null
+        return resolver.resolveManga(this, url = "https://$domain/$slug/about")
+    }
+
     override suspend fun getDetails(manga: Manga): Manga {
         val doc = webClient.httpGet(manga.url.toAbsoluteUrl(domain)).parseHtml()
         val tagMap = getOrCreateTagMap()
@@ -146,6 +153,8 @@ internal class AComics(context: MangaLoaderContext) :
         val authors = doc.select("p.serial-about-authors a").mapNotNullToSet { it.textOrNull() }
             .ifEmpty { setOfNotNull(doc.selectFirst("p:contains(Автор оригинала:)")?.text()?.removePrefix("Автор оригинала: ")) }
         return manga.copy(
+            title = doc.selectFirst("h1")?.textOrNull() ?: manga.title,
+            coverUrl = manga.coverUrl?.takeIf(String::isNotBlank) ?: doc.selectFirst("meta[property=og:image]")?.absUrl("content"),
             tags = tags,
             description = doc.selectFirst("section.serial-about-text")?.html(),
             authors = authors,

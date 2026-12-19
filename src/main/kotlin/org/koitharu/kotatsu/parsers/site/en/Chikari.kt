@@ -1,5 +1,6 @@
 package org.koitharu.kotatsu.parsers.site.en
 
+import okhttp3.HttpUrl
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaSourceParser
 import org.koitharu.kotatsu.parsers.config.ConfigKey
@@ -20,6 +21,7 @@ import org.koitharu.kotatsu.parsers.model.RATING_UNKNOWN
 import org.koitharu.kotatsu.parsers.model.SortOrder
 import org.koitharu.kotatsu.parsers.model.YEAR_UNKNOWN
 
+import org.koitharu.kotatsu.parsers.util.LinkResolver
 import org.koitharu.kotatsu.parsers.util.generateUid
 import org.koitharu.kotatsu.parsers.util.parseJson
 
@@ -181,6 +183,12 @@ internal class Chikari(context: MangaLoaderContext) :
 
     // The host repository owns detail caching and invalidation. An additional permanent cache here
     // hid newly published chapters even after the user requested a refresh.
+    override suspend fun resolveLink(resolver: LinkResolver, link: HttpUrl): Manga? {
+        if (link.host.removePrefix("www.") != domain || link.pathSegments.firstOrNull() != "series") return null
+        val slug = link.encodedPathSegments.getOrNull(1)?.takeIf(String::isNotBlank) ?: return null
+        return resolver.resolveManga(this, url = "https://$domain/series/$slug", id = generateUid(slug))
+    }
+
     override suspend fun getDetails(manga: Manga): Manga {
         val result = try {
             coroutineScope {

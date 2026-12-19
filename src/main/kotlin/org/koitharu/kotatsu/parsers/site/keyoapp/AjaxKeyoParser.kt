@@ -59,7 +59,11 @@ internal abstract class AjaxKeyoParser(
     private vararg val aliases: String,
 ) : PagedMangaParser(context, source, PAGE_SIZE) {
 
-    override val configKeyDomain = ConfigKey.Domain(currentDomain, legacyDomain, *aliases)
+    override val configKeyDomain = if (legacyDomain == currentDomain) {
+        ConfigKey.Domain(currentDomain, *aliases)
+    } else {
+        ConfigKey.Domain(currentDomain, legacyDomain, *aliases)
+    }
 
     private val requestDomain: String
         get() = if (domain == legacyDomain || domain in aliases) currentDomain else domain

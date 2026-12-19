@@ -29,7 +29,8 @@ internal class AstraMangaTest {
 		val parser = AstraManga(context)
 		val filter = MangaListFilter(
 			query = "test title",
-			tags = setOf(MangaTag("Action", "action", parser.source)),
+			tags = setOf(MangaTag("Action", "action", parser.source), MangaTag("Tag", "tag:19", parser.source)),
+			tagsExclude = setOf(MangaTag("Drama", "18", parser.source)),
 			states = setOf(MangaState.ONGOING),
 		)
 
@@ -63,10 +64,10 @@ internal class AstraMangaTest {
 
 		assertEquals(
 			listOf(
-				"https://api.astramanga.org/api/v1/search?page=1&size=30&query=test%20title&sort=-created_at&status=ongoing&genres=action",
+				"https://api.astramanga.org/api/v1/search?page=1&size=30&q=test%20title&sort=-created_at&status=ongoing&genres=63&tags=19&exclude_genres=18",
 				"https://api.astramanga.org/api/v1/titles/demo-astra-title",
 				"https://api.astramanga.org/api/v1/titles/101/branches",
-				"https://api.astramanga.org/api/v1/branches/201/chapters",
+				"https://api.astramanga.org/api/v1/branches/201/chapters?size=317",
 				"https://api.astramanga.org/api/v1/chapters/302/pages",
 			),
 			context.requestedUrls,
@@ -140,10 +141,10 @@ internal class AstraMangaTest {
 				"/api/v1/search" -> {
 					assertEquals("1", url.queryParameter("page"))
 					assertEquals("30", url.queryParameter("size"))
-					assertEquals("test title", url.queryParameter("query"))
+					assertEquals("test title", url.queryParameter("q"))
 					assertEquals("-created_at", url.queryParameter("sort"))
 					assertEquals("ongoing", url.queryParameter("status"))
-					assertEquals("action", url.queryParameter("genres"))
+					assertEquals("63", url.queryParameter("genres"))
 					LIST_JSON
 				}
 				"/api/v1/titles/demo-astra-title" -> details
@@ -201,7 +202,7 @@ internal class AstraMangaTest {
 				"data": {
 					"branches": [
 						{"id": 200, "is_main": false},
-						{"id": 201, "is_main": true}
+						{"id": 201, "is_main": true, "count_chapters": 317}
 					]
 				}
 			}

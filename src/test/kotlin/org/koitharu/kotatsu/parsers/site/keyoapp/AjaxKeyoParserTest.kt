@@ -16,17 +16,18 @@ import org.koitharu.kotatsu.parsers.model.*
 import org.koitharu.kotatsu.parsers.site.en.GenzToons
 import org.koitharu.kotatsu.parsers.site.en.MistScans
 import org.koitharu.kotatsu.parsers.site.keyoapp.en.SuryaScans
+import org.koitharu.kotatsu.parsers.site.keyoapp.en.TimelessToons
 import org.koitharu.kotatsu.parsers.util.generateUid
 import org.koitharu.kotatsu.parsers.exception.ParseException
 
 internal class AjaxKeyoParserTest {
     @Test
-    fun `legacy title chapter and page identities survive all three migrations`() = runTest {
-        for (factory in listOf<(Context) -> MangaParser>(::GenzToons, ::SuryaScans, ::MistScans)) {
+    fun `legacy title chapter and page identities survive domain migrations`() = runTest {
+        for (factory in listOf<(Context) -> MangaParser>(::GenzToons, ::SuryaScans, ::MistScans, ::TimelessToons)) {
             val context = Context()
             val parser = factory(context)
             val listed = parser.getList(0, SortOrder.UPDATED, MangaListFilter()).single()
-            val absolute = parser.source != MangaParserSource.SURYASCANS
+            val absolute = parser is GenzToons || parser is MistScans
             val oldDomain = if (parser.source == MangaParserSource.MISTSCANS) "mistscans.com" else "genztoons.org"
             val prefix = if (absolute) "https://$oldDomain" else ""
             val titleUrl = "$prefix/series/example/"
@@ -44,7 +45,12 @@ internal class AjaxKeyoParserTest {
             val page = parser.getPages(chapter).single()
             assertEquals("https://cdn.example/page.jpg", page.url)
             assertEquals(parser.generateUid(if (absolute) "${chapter.id}-0" else page.url), page.id)
-            assertTrue(context.requests.all { it.host == if (absolute && oldDomain == "mistscans.com") "mistscans.org" else "genztoons.net" })
+            val expectedHost = when (parser) {
+                is MistScans -> "mistscans.org"
+                is TimelessToons -> "timelesstoons.net"
+                else -> "genztoons.net"
+            }
+            assertTrue(context.requests.all { it.host == expectedHost })
         }
     }
 
