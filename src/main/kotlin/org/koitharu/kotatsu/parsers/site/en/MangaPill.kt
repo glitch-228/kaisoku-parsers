@@ -143,12 +143,13 @@ internal class MangaPill(context: MangaLoaderContext) : PagedMangaParser(context
 				volume = 0,
 				scanlator = null,
 				uploadDate = 0,
-				branch = null,
+				branch = uploadGroup.find(name)?.groupValues?.get(1),
 				source = source,
 			)
 		}.reversed()
 
 		return manga.copy(
+			title = doc.selectFirst("div.container h1")?.textOrNull() ?: manga.title,
 			description = description,
 			state = when (status) {
 				"publishing" -> MangaState.ONGOING
@@ -175,6 +176,10 @@ internal class MangaPill(context: MangaLoaderContext) : PagedMangaParser(context
 				source = source,
 			)
 		}
+	}
+
+	private companion object {
+		val uploadGroup = Regex("""^(Group \d+)\s""")
 	}
 
 	private suspend fun fetchTags(): Set<MangaTag> {

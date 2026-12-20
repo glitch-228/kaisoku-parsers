@@ -23,6 +23,10 @@ import org.koitharu.kotatsu.parsers.model.MangaSource
 import org.koitharu.kotatsu.parsers.model.MangaTag
 import org.koitharu.kotatsu.parsers.model.RATING_UNKNOWN
 import org.koitharu.kotatsu.parsers.model.SortOrder
+import org.koitharu.kotatsu.parsers.site.all.Manhwa210
+import org.koitharu.kotatsu.parsers.site.all.PixivTarget
+import org.koitharu.kotatsu.parsers.site.all.pixivRating
+import org.koitharu.kotatsu.parsers.site.en.MangaPill
 import org.koitharu.kotatsu.parsers.site.all.QToonParser
 import org.koitharu.kotatsu.parsers.site.all.XComic
 import org.koitharu.kotatsu.parsers.site.madara.id.LumosKomik
@@ -33,6 +37,36 @@ import org.koitharu.kotatsu.parsers.site.madara.fr.MangaScantrad
 import org.koitharu.kotatsu.parsers.site.mangareader.id.YuriLab
 
 internal class SourceCatalogueRegressionTest {
+
+	@Test
+	fun pixivTargetsAndRestrictions() {
+		assertEquals(PixivTarget.Series("123"), PixivTarget.fromUri("https://www.pixiv.net/en/user/7/series/123"))
+		assertEquals(null, PixivTarget.fromUri("https://www.pixiv.net/artworks/bad"))
+		assertEquals(null, PixivTarget.fromUri("https://example.org/artworks/123"))
+		assertEquals(ContentRating.SAFE, pixivRating(org.json.JSONObject().put("x_restrict", 0)))
+		assertEquals(ContentRating.ADULT, pixivRating(org.json.JSONObject().put("x_restrict", 2)))
+		assertEquals(ContentRating.ADULT, pixivRating(org.json.JSONObject()))
+	}
+
+	@Test
+	fun mangaPillDetailsPreserveUploadGroups() = runTest {
+		val context = MockContext { request ->
+			htmlResponse(request, """
+				<div class="container"><h1>Title</h1></div>
+				<div id="chapters"><a href="/abc">Group 1 Chapter 2</a></div>
+			""".trimIndent())
+		}
+		val parser = MangaPill(context)
+		val details = parser.getDetails(seedManga().copy(url = "/manga/example", source = parser.source))
+		assertEquals("Title", details.title)
+		assertEquals("Group 1", details.chapters.orEmpty().single().branch)
+	}
+
+	@Test
+	fun manhwa210OnlySupportsOneGenre() {
+		val parser = Manhwa210(MockContext { error("Unexpected request") })
+		assertEquals(false, parser.filterCapabilities.isMultipleTagsSupported)
+	}
 
 	@Test
 	fun mangaKReadsBothImageListsAndPageObjects() = runTest {

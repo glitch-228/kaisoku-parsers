@@ -29,6 +29,7 @@ internal class Manhwa210(context: MangaLoaderContext) : PagedMangaParser(context
 	override val filterCapabilities: MangaListFilterCapabilities
 		get() = MangaListFilterCapabilities(
 			isSearchSupported = true,
+			isMultipleTagsSupported = false,
 		)
 
 	override suspend fun getFilterOptions() = MangaListFilterOptions(
@@ -121,7 +122,7 @@ internal class Manhwa210(context: MangaLoaderContext) : PagedMangaParser(context
 
 		val doc = webClient.httpGet(url).parseHtml()
 
-		return doc.select("div.grid div.relative").map { div ->
+		return doc.select("div.grid > div.w-full.relative").map { div ->
 			val href = div.selectFirst("a[href^=/manga/]")?.attrOrNull("href")
 				?: div.parseFailed("Cant find manga image!")
 			val coverUrl = div.selectFirst("div.cover")?.attr("style")
@@ -141,7 +142,7 @@ internal class Manhwa210(context: MangaLoaderContext) : PagedMangaParser(context
 				authors = emptySet(),
 				source = source,
 			)
-		}
+		}.distinctBy { it.id }
 	}
 
 	override suspend fun getDetails(manga: Manga): Manga {
@@ -149,6 +150,7 @@ internal class Manhwa210(context: MangaLoaderContext) : PagedMangaParser(context
 		val author = root.selectFirst("div.mt-2:contains(Artist) span a")?.textOrNull()
 
 		return manga.copy(
+			title = root.selectFirst("span.grow.text-lg.font-semibold")?.textOrNull() ?: manga.title,
 			altTitles = setOfNotNull(root.selectLast("div.grow div:contains(Alt name) span")?.textOrNull()),
 			state = when (root.selectFirst("div.mt-2:contains(Status) span.text-blue-500")?.text()) {
 				"Ongoing" -> MangaState.ONGOING
