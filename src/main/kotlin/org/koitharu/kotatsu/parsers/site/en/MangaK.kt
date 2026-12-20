@@ -34,6 +34,9 @@ import org.koitharu.kotatsu.parsers.util.urlEncoded
 import java.text.SimpleDateFormat
 import java.util.EnumSet
 import java.util.Locale
+import okhttp3.HttpUrl
+import org.koitharu.kotatsu.parsers.util.LinkResolver
+import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -45,7 +48,6 @@ internal class MangaK(context: MangaLoaderContext) :
 
     private val apiUrl = "https://api.mangak.io"
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
 
     override fun onCreateConfig(keys: MutableCollection<ConfigKey<*>>) {
         super.onCreateConfig(keys)
@@ -264,6 +266,23 @@ internal class MangaK(context: MangaLoaderContext) :
         }.orEmpty()
 
 
+    override suspend fun resolveLink(resolver: LinkResolver, link: HttpUrl): Manga? {
+        if (link.host.removePrefix("www.") != domain) return null
+        val first = link.pathSegments.firstOrNull()?.nullIfEmpty() ?: return null
+        val id = if (first == "titles") {
+            link.pathSegments.getOrNull(1)?.substringBefore('-')
+        } else {
+            runCatchingCancellable {
+                val data = webClient.httpGet("$apiUrl/titles/by-slug/${first.urlEncoded()}").parseJson()
+                    .getJSONObject("data")
+                data.optString("title_sqid").nullIfEmpty()
+                    ?: data.optString("new_url").substringAfter("/titles/", "").substringBefore('/').substringBefore('-')
+            }.getOrNull()
+        }
+        if (id.isNullOrEmpty() || !id.all { it.isLetterOrDigit() }) return null
+        return resolver.resolveManga(this, url = id)
+    }
+
     override suspend fun getDetails(manga: Manga): Manga {
         val json = webClient.httpGet("$apiUrl/titles/${manga.url}").parseJson()
             .getJSONObject("data").getJSONObject("title")
@@ -275,6 +294,7 @@ internal class MangaK(context: MangaLoaderContext) :
             it.optString("name").nullIfEmpty()
         }.orEmpty()
         return manga.copy(
+            publicUrl = json.optString("url").takeIf { it.startsWith("/") }?.let { "https://$domain$it" } ?: manga.publicUrl,
             title = json.optString("name").nullIfEmpty() ?: manga.title,
             altTitles = json.parseAltTitles().ifEmpty { manga.altTitles },
             description = json.optString("summary").nullIfEmpty() ?: manga.description,
@@ -290,6 +310,9 @@ internal class MangaK(context: MangaLoaderContext) :
     private suspend fun fetchChapters(id: String, cv: Long): List<MangaChapter> {
         val json = webClient.httpGet("$apiUrl/titles/$id/chapters?cv=$cv").parseJson()
         val chapters = json.getJSONObject("data").getJSONArray("chapters").mapJSON { it }
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
         val total = chapters.size
         return chapters.mapIndexed { index, chapter ->
             MangaChapter(
@@ -312,13 +335,19 @@ internal class MangaK(context: MangaLoaderContext) :
         val doc = webClient.httpGet("https://$domain${chapter.url}").parseHtml()
         val raw = doc.selectFirst("script#__NEXT_DATA__")?.data()
             ?: throw ParseException("Cannot find chapter data", chapter.url)
-        val images = JSONObject(raw)
+        val initial = JSONObject(raw)
             .getJSONObject("props")
             .getJSONObject("pageProps")
             .getJSONObject("initialChapter")
-            .getJSONArray("images")
-        return (0 until images.length()).map { i ->
-            val imageUrl = images.getString(i)
+        val urls = initial.optJSONArray("images")?.let { images ->
+            (0 until images.length()).mapNotNull { (images.opt(it) as? String)?.nullIfEmpty() }
+        }.orEmpty().ifEmpty {
+            initial.optJSONArray("pages")?.let { pages ->
+                (0 until pages.length()).mapNotNull { pages.optJSONObject(it)?.optString("url")?.nullIfEmpty() }
+            }.orEmpty()
+        }
+        if (urls.isEmpty()) throw ParseException("Cannot find chapter pages", chapter.url)
+        return urls.map { imageUrl ->
             MangaPage(
                 id = generateUid(imageUrl),
                 url = imageUrl,

@@ -35,6 +35,18 @@ import org.koitharu.kotatsu.parsers.site.mangareader.id.YuriLab
 internal class SourceCatalogueRegressionTest {
 
 	@Test
+	fun mangaKReadsBothImageListsAndPageObjects() = runTest {
+		for (pages in listOf(""""images":["https://img.example/1.jpg"]""", """"images":[],"pages":[{"url":"https://img.example/1.jpg"}]""")) {
+			val context = MockContext { request ->
+				htmlResponse(request, """<script id="__NEXT_DATA__">{"props":{"pageProps":{"initialChapter":{$pages}}}}</script>""")
+			}
+			val parser = org.koitharu.kotatsu.parsers.site.en.MangaK(context)
+			val chapter = MangaChapter(1L, null, 1f, 0, "/titles/book/chapter", null, 0L, null, parser.source)
+			assertEquals("https://img.example/1.jpg", parser.getPages(chapter).single().url)
+		}
+	}
+
+	@Test
 	fun exactSearchRedirectUsesCanonicalKatanaPath() = runTest {
 		val context = MockContext { request ->
 			assertEquals("One & Two", request.url.queryParameter("search"))
