@@ -73,17 +73,20 @@ internal class Mangadotnet(context: MangaLoaderContext) :
 		val cache = arrayOfNulls<Any>(flat.length())
 		val nil = Object()
 
-		fun resolve(i: Int): Any? {
+		fun resolve(i: Int, depth: Int): Any? {
 			if (i < 0 || i >= flat.length()) return null
 			val cached = cache[i]
 			if (cached != null) return if (cached === nil) null else cached
 
+			// References may point back to a node still being decoded.
+			if (depth >= 64) return null
+			cache[i] = nil
 			val result: Any? = when (val el = flat.opt(i)) {
 				JSONObject.NULL -> null
 				is String, is Number, is Boolean -> el
 				is JSONArray -> {
 					(0 until el.length()).mapTo(mutableListOf()) { j ->
-						resolve(el.optInt(j, -1))
+						resolve(el.optInt(j, -1), depth + 1)
 					}
 				}
 
@@ -95,7 +98,7 @@ internal class Mangadotnet(context: MangaLoaderContext) :
 						} else {
 							key
 						}
-						map[actualKey] = resolve(el.optInt(key, -1))
+						map[actualKey] = resolve(el.optInt(key, -1), depth + 1)
 					}
 					map
 				}
@@ -107,7 +110,7 @@ internal class Mangadotnet(context: MangaLoaderContext) :
 			return result
 		}
 
-		return resolve(0)
+		return resolve(0, 0)
 	}
 
 	/**
@@ -429,6 +432,11 @@ internal class Mangadotnet(context: MangaLoaderContext) :
 
 	// region Chapters
 
+	private fun JSONObject.chapterId(): String = when (val value = get("id")) {
+		is Number, is String -> value.toString()
+		else -> throw org.json.JSONException("Invalid chapter id")
+	}
+
 	@Suppress("UNCHECKED_CAST")
 	private suspend fun fetchChapters(mangaId: String): List<MangaChapter> {
 		val response = webClient.httpGet("$baseUrl/api/manga/$mangaId/chapters/list?lang=en").parseJsonArray()
@@ -437,27 +445,28 @@ internal class Mangadotnet(context: MangaLoaderContext) :
 			response.getJSONObject(i)
 		}
 
+		val firstByNumber = mutableMapOf<Float, JSONObject>()
 		val chaptersByTeam = mutableMapOf<String, MutableList<JSONObject>>()
 		for (chapter in allChapters) {
+			firstByNumber.putIfAbsent(chapter.optDouble("chapter_number", 0.0).toFloat(), chapter)
 			val group = chapter.optString("group_name", "").nullIfEmpty()
 			val scanlator = chapter.optString("scanlator_name", "").nullIfEmpty()
 			val teamName = group ?: scanlator ?: "Unknown"
 			chaptersByTeam.getOrPut(teamName) { mutableListOf() }.add(chapter)
 		}
 
-		val allChapterNumbers = allChapters.map { it.optDouble("chapter_number", 0.0).toFloat() }.toSet().sorted()
-
-		val chaptersBuilder = ChaptersListBuilder(allChapters.size * chaptersByTeam.size)
+		val allChapterNumbers = firstByNumber.keys.sorted()
+		val chaptersBuilder = ChaptersListBuilder(allChapterNumbers.size * chaptersByTeam.size)
 
 		for ((teamName, teamChapters) in chaptersByTeam) {
 			val teamChapterMap = teamChapters.associateBy { it.optDouble("chapter_number", 0.0).toFloat() }
 
 			for (chapterNumber in allChapterNumbers) {
 				val chapterData = teamChapterMap[chapterNumber]
-					?: allChapters.find { it.optDouble("chapter_number", 0.0).toFloat() == chapterNumber }
+					?: firstByNumber[chapterNumber]
 					?: continue
 
-				val chapterId = chapterData.getString("id")
+				val chapterId = chapterData.chapterId()
 				val chapterSource = chapterData.optString("source", "scraper")
 				val number = chapterData.optDouble("chapter_number", 0.0).toFloat()
 				val name = chapterData.optString("chapter_title", "").nullIfEmpty()
@@ -506,7 +515,7 @@ internal class Mangadotnet(context: MangaLoaderContext) :
 
 	override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
 		val chapterData = JSONObject(chapter.url)
-		val chapterId = chapterData.getString("id")
+		val chapterId = chapterData.chapterId()
 		val chapterSource = chapterData.optString("source", "scraper")
 
 		val segment = if (chapterSource == "user") "uploads" else "chapters"

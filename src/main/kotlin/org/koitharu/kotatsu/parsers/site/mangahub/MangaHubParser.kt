@@ -226,13 +226,7 @@ internal abstract class MangaHubParser(
 	}
 
 	override suspend fun getPages(chapter: MangaChapter): List<MangaPage> {
-		val splitIndex = chapter.url.indexOf(CHAPTER_URL_DELIMITER)
-		if (splitIndex < 1) {
-			return emptyList()
-		}
-		val slug = chapter.url.substring(0, splitIndex)
-		val chapterNumber = chapter.url.substring(splitIndex + CHAPTER_URL_DELIMITER.length).toFloatOrNull()
-			?: return emptyList()
+		val (slug, chapterNumber) = mangaHubChapter(chapter.url) ?: return emptyList()
 
 		val refreshUrl = "https://$domain/chapter/$slug/chapter-${chapterNumber.toNumberText()}"
 		val data = postGraphQl(
@@ -245,15 +239,10 @@ internal abstract class MangaHubParser(
 		)
 		val chapterObj = data.optJSONObject("chapter") ?: return emptyList()
 		val pagesRaw = chapterObj.optString("pages").takeIf { it.isNotBlank() } ?: return emptyList()
-		val pagesJson = runCatching { JSONObject(pagesRaw) }.getOrNull() ?: return emptyList()
-		val pagePrefix = pagesJson.optString("p").trim().trimStart('/')
-		val images = pagesJson.optJSONArray("i") ?: JSONArray()
-
-		val pages = ArrayList<MangaPage>(images.length())
-		for (i in 0 until images.length()) {
-			val image = images.optString(i).trim().trimStart('/')
-			if (image.isEmpty()) continue
-			val imageUrl = "$IMG_CDN/$pagePrefix$image"
+		val paths = mangaHubPages(pagesRaw)
+		val pages = ArrayList<MangaPage>(paths.size)
+		for (image in paths) {
+			val imageUrl = if (image.startsWith("https://")) image else "$IMG_CDN/$image"
 			pages += MangaPage(
 				id = generateUid(imageUrl),
 				url = imageUrl,
@@ -507,5 +496,29 @@ internal abstract class MangaHubParser(
 			"Yuri" to "yuri",
 			"Zombies" to "zombies",
 		)
+	}
+}
+
+internal fun mangaHubChapter(url: String): Pair<String, Float>? {
+	val parts = if ("::" in url) url.split("::", limit = 2)
+	else url.trim('/').removePrefix("chapter/").split("/chapter-", limit = 2)
+	val slug = parts.first().takeIf { it.isNotBlank() && '/' !in it } ?: return null
+	val number = parts.getOrNull(1)?.toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+	return slug to number
+}
+
+internal fun mangaHubPages(raw: String): List<String> {
+	val value = runCatching { org.json.JSONTokener(raw).nextValue() }.getOrNull()
+	val prefix = (value as? JSONObject)?.optString("p").orEmpty().trim().trimStart('/')
+	val images = when (value) {
+		is JSONArray -> value
+		is JSONObject -> if (value.has("i")) value.optJSONArray("i") ?: return emptyList()
+			else return value.keys().asSequence().filter { it != "p" }
+				.mapNotNull { value.opt(it) as? String }.map { it.trim().trimStart('/') }.filter { it.isNotEmpty() }.toList()
+		else -> return emptyList()
+	}
+	return (0 until images.length()).mapNotNull { index ->
+		val path = (images.opt(index) as? String)?.trim()?.trimStart('/')?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+		if (path.startsWith("https://")) path else prefix + path
 	}
 }
