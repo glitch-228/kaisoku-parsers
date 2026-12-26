@@ -29,7 +29,7 @@ internal abstract class LibSocialParser(
 	siteDomains: Array<String>,
 ) : PagedMangaParser(context, source, pageSize = 60), MangaParserAuthProvider {
 
-	protected val apiHost = "api.cdnlibs.org"
+	private val apiHost = if (siteId == 1) "api.cdnlibs.org" else "hapi.hentaicdn.org"
 
 	override val userAgentKey = ConfigKey.UserAgent(UserAgents.CHROME_MOBILE)
 
@@ -42,8 +42,8 @@ internal abstract class LibSocialParser(
 	}
 
 	override suspend fun getUsername(): String = getAuthData()
-		?.getJSONObject("auth")
-		?.getString("username")
+		?.optJSONObject("auth")
+		?.getStringOrNull("username")
 		?: throw AuthRequiredException(source)
 
 	override val availableSortOrders: Set<SortOrder> = EnumSet.of(
@@ -196,7 +196,7 @@ internal abstract class LibSocialParser(
 			authors = authors,
 			contentRating = json.optJSONObject("ageRestriction")?.let {
 				val id = it.getIntOrDefault("id", -1)
-				if (id >= 4) ContentRating.SUGGESTIVE else sourceContentRating
+				if (id >= 4 && sourceContentRating != ContentRating.ADULT) ContentRating.SUGGESTIVE else sourceContentRating
 			} ?: manga.contentRating,
 			description = json.opt("summary")?.takeUnless { it == JSONObject.NULL }
 				?.let { parseSummary(it.toString()) } ?: manga.description,
@@ -455,21 +455,48 @@ internal abstract class LibSocialParser(
 		return result
 	}
 
-    // Read current WebView credentials in the suspend request path. Image interception must
-    // never block an OkHttp thread waiting for WebView, or retain a token after logout.
-    private suspend fun apiGet(url: String): Response = apiGet(url.toHttpUrl())
+	private suspend fun apiGet(url: String): Response = apiGet(url.toHttpUrl())
 
-    private suspend fun apiGet(url: HttpUrl): Response {
-        val headers = getRequestHeaders().newBuilder()
-        val token = getAuthData()?.optJSONObject("token")?.getStringOrNull("access_token")
-        if (!token.isNullOrEmpty()) headers.set("Authorization", "Bearer $token")
-        headers.set("Site-Id", siteId.toString())
-        return webClient.httpGet(url, headers.build())
-    }
+	private suspend fun apiGet(url: HttpUrl): Response {
+		require(url.isHttps && url.host == apiHost && url.port == 443)
+		val headers = getRequestHeaders().newBuilder()
+			.set("Site-Id", siteId.toString())
+			.set("Origin", "https://$domain")
+			.set("Referer", "https://$domain/")
+			.set("Content-Type", "application/json")
+		suspend fun accessToken() = getAuthData()?.optJSONObject("token")
+			?.getStringOrNull("access_token")?.takeIf { it.isNotBlank() }
+		val token = accessToken()
+		if (token != null) headers.set("Authorization", "Bearer $token")
+		return try {
+			webClient.httpGet(url, headers.build())
+		} catch (error: AuthRequiredException) {
+			if (token == null) throw error
+			val renewed = accessToken()?.takeUnless { it == token } ?: throw error
+			webClient.httpGet(url, headers.set("Authorization", "Bearer $renewed").build())
+		}
+	}
 
 	private suspend fun getAuthData(): JSONObject? {
-		val raw = WebViewHelper(context).getLocalStorageValue(domain, "auth") ?: return null
-		return JSONObject(raw.unescapeJson().removeSurrounding('"'))
+		val origin = "https://$domain"
+		// The site rotates expired tokens during startup. Returning null keeps the host
+		// WebView alive until renewal finishes. An empty object ends a guest read immediately.
+		val script = """
+			(function () {
+				if (location.href === "about:blank") return null;
+				if (location.origin !== ${JSONObject.quote(origin)}) return {};
+				try {
+					var state = JSON.parse(localStorage.getItem("auth"));
+					var token = state && state.token;
+					if (!token || !token.access_token) return {};
+					var expires = Number(token.timestamp) + Number(token.expires_in) * 1000;
+					if (expires > 0 && expires <= Date.now()) return null;
+					return {token: {access_token: token.access_token}, auth: state.auth && {username: state.auth.username}};
+				} catch (_) { return {}; }
+			})()
+		""".trimIndent()
+		val raw = context.evaluateJs("$origin/", script, timeout = 10000L) ?: return null
+		return raw.toJSONObjectOrNull()
 	}
 
 	protected companion object {

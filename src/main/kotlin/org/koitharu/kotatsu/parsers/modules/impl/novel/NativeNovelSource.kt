@@ -23,7 +23,8 @@ data class NativeNovelSource private constructor(
         val KATNOVELS = NativeNovelSource("KATNOVELS", "KatNovels", "katnovels.com", "https://www.katnovels.com")
         val NOVELPING = NativeNovelSource("NOVELPING", "NovelPing", "novelping.com", "https://novelping.com")
         val CHIKARI_NOVELS = NativeNovelSource("CHIKARI_NOVELS", "Chikari Novels", "chikari.moe", "https://chikari.moe")
-        val entries = listOf(NOVELROLL, NOVELNUKU, LUNOVEL, SCROLLERSPUB, KATNOVELS, NOVELPING, CHIKARI_NOVELS)
+        val WETRIEDTLS = NativeNovelSource("WETRIEDTLS", "We Tried TLS", "wetriedtls.com", "https://wetriedtls.com")
+        val entries = listOf(NOVELROLL, NOVELNUKU, LUNOVEL, SCROLLERSPUB, KATNOVELS, NOVELPING, CHIKARI_NOVELS, WETRIEDTLS)
         fun fromName(name: String?): NativeNovelSource? = entries.firstOrNull { it.name == name }
     }
 }

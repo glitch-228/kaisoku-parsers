@@ -23,7 +23,8 @@ internal class SourceModuleV2Test {
         assertEquals(catalogue.size, catalogue.map { it.id }.toSet().size)
         assertEquals(MangaParserSource.entries.map { it.name }.toSet(), catalogue.filterNot { it.isTextNovel }.map { it.id }.toSet())
         assertEquals(setOf("native-novel:NOVELROLL", "native-novel:NOVELNUKU", "native-novel:LUNOVEL",
-            "native-novel:SCROLLERSPUB", "native-novel:KATNOVELS", "native-novel:NOVELPING", "native-novel:CHIKARI_NOVELS"),
+            "native-novel:SCROLLERSPUB", "native-novel:KATNOVELS", "native-novel:NOVELPING", "native-novel:CHIKARI_NOVELS",
+            "native-novel:WETRIEDTLS"),
             catalogue.filter { it.isTextNovel }.map { it.id }.toSet())
         assertEquals(SourceAudienceV2.ADULT, catalogue.single { it.id == "native-novel:KATNOVELS" }.audience)
         assertEquals(SourceAudienceV2.MIXED, catalogue.single { it.id == "native-novel:NOVELROLL" }.audience)
@@ -125,6 +126,30 @@ internal class SourceModuleV2Test {
         truncate = true
         try { client.getDetails(manga); fail<Unit>("Partial TOC accepted") }
         catch (expected: IllegalStateException) { assertEquals("Incomplete chapter list", expected.message) }
+    }
+
+    @Test fun freeNovelChaptersRetainIdentityAndRejectPaidContent() = runTest {
+        val series = """{"id":42,"series_slug":"s","title":"Series","tags":[{"name":"Adult","id":4}]}"""
+        val host = Host { request -> when (request.url.encodedPath) {
+            "/tags" -> "[]"
+            "/query" -> """{"data":[$series]}"""
+            "/series/s" -> series
+            "/chapters/42" -> """{"data":[{"index":1,"chapter_slug":"one"},{"index":2,"price":5,"chapter_slug":"two"}]}"""
+            "/chapter/s/one" -> """{"chapter":{"chapter_content":"<p>This is the story.</p><script>hidden</script>"}}"""
+            "/chapter/s/two" -> """{"paywall":true,"chapter":{"chapter_content":"preview"}}"""
+            else -> error(request.url)
+        } }
+        val client = NativeSourceModuleV2().create("native-novel:WETRIEDTLS", host)
+        val manga = client.getList(0, SortOrder.UPDATED, MangaListFilter()).single()
+        val details = client.getDetails(manga)
+        assertEquals(manga.id, details.id)
+        assertEquals(ContentRating.ADULT, details.contentRating)
+        val chapter = details.chapters!!.single()
+        val html = client.getChapterHtml(chapter)
+        assertTrue(html.contains("This is the story."))
+        assertFalse(html.contains("hidden"))
+        try { client.getChapterHtml(chapter.copy(url = "/series/s/two")); fail<Unit>("Paid chapter accepted") }
+        catch (expected: org.koitharu.kotatsu.parsers.exception.ParseException) { assertTrue(expected.message.orEmpty().contains("locked")) }
     }
 
     private class Source(override val name: String) : MangaSource

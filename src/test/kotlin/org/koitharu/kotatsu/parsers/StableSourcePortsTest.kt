@@ -14,14 +14,50 @@ import org.koitharu.kotatsu.parsers.exception.ParseException
 import org.koitharu.kotatsu.parsers.model.*
 import org.koitharu.kotatsu.parsers.site.all.MangaBallParser
 import org.koitharu.kotatsu.parsers.site.all.XComic
+import org.koitharu.kotatsu.parsers.site.en.MangaGeko
+import org.koitharu.kotatsu.parsers.site.loneseal.id.AinzScans
+import org.koitharu.kotatsu.parsers.site.madara.en.Manhuaus
 import org.koitharu.kotatsu.parsers.site.id.Voratoon
 import org.koitharu.kotatsu.parsers.site.madara.pt.HanamiHeaven
 import org.koitharu.kotatsu.parsers.site.ru.rulib.MangaLibParser
+import org.koitharu.kotatsu.parsers.site.ru.rulib.SlashLibParser
 import org.koitharu.kotatsu.parsers.util.generateUid
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
 internal class StableSourcePortsTest {
+    @Test fun `MangaGeko cards and search preserve the same title`() = runTest {
+        val ctx = Context {
+            when (it.url.encodedPath) {
+                "/browse-comics/data/" -> JSONObject().put("results_html",
+                    "<article class='comic-card'><div class='comic-card__title'><a href='/manga/test/'>Test</a></div></article>").toString()
+                "/search/" -> "<div class='novel-item'><a href='/manga/test/'><b class='novel-title'>Test</b></a></div>"
+                else -> error(it.url)
+            }
+        }
+        val parser = MangaGeko(ctx)
+        val listed = parser.getListPage(1, SortOrder.UPDATED, MangaListFilter()).single()
+        val found = parser.getListPage(1, SortOrder.UPDATED, MangaListFilter(query = "Test")).single()
+        assertEquals(parser.generateUid("/manga/test/"), listed.id)
+        assertEquals(listed.id, found.id)
+    }
+
+    @Test fun `AinzScans only redirects retired mirror paths`() = runTest {
+        val parser = AinzScans(Context { error(it.url) })
+        suspend fun page(url: String) = parser.getPageUrl(MangaPage(1, url, null, parser.source))
+        val image = "https://yuucdn.com/wp-content/uploads/images/a/1.jpg"
+        assertEquals("https://cdn.kiryuu.io/ycdn/images/a/1.jpg", page(image))
+        assertEquals(page(image), page("https://v1.ainzscans.uk/api/agc-mirror/image-proxy?url=$image"))
+        assertEquals("https://other.example/image", page("https://other.example/image"))
+    }
+
+    @Test fun `ManhuaUs reads genre chips on the new domain`() = runTest {
+        val ctx = Context { "<div id='gchips'><a href='/manga-genre/action/'>Action</a></div>" }
+        assertEquals("action", Manhuaus(ctx).getFilterOptions().availableTags.single().key)
+        assertEquals("manhuaus.club", ctx.requests.first().url.host)
+    }
+
+
     @Test fun `Voratoon current filters retain numeric catalog identity`() = runTest {
         val ctx = Context { voraHtml("""{"series":[{"id":12,"data":{"slug":"fixture","title":"Title","rating":7}}],"seriesMeta":{}}""") }
         val parser = Voratoon(ctx)
@@ -182,6 +218,21 @@ internal class StableSourcePortsTest {
         assertEquals(2, ctx.authReads)
     }
 
+    @Test fun `LibSocial retries only once with a renewed session on the same origin`() = runTest {
+        val ctx = Context { """{"data":[{"id":1,"slug_url":"1--fixture","rus_name":"Title","name":"Title"}]}""" }
+        ctx.auth = """{"token":{"access_token":"old"}}"""
+        ctx.rejectFirst = true
+        val parser = SlashLibParser(ctx)
+        val title = parser.getListPage(1, SortOrder.UPDATED, MangaListFilter()).single()
+        assertTrue(title.publicUrl.startsWith("https://v2.shlib.life/"))
+        assertEquals(listOf("Bearer old", "Bearer new"), ctx.requests.map { it.header("Authorization") })
+        for (request in ctx.requests) {
+            assertEquals("2", request.header("Site-Id"))
+            assertEquals("https://v2.shlib.life", request.header("Origin"))
+            assertEquals("hapi.hentaicdn.org", request.url.host)
+        }
+    }
+
     private fun voraHtml(json: String): String {
         val chunk = JSONArray().put(1).put("0:$json\n")
         return "<script>self.__next_f.push($chunk)</script>"
@@ -222,11 +273,18 @@ internal class StableSourcePortsTest {
         val requests = CopyOnWriteArrayList<Request>()
         var auth: String? = null
         var authReads = 0
+        var rejectFirst = false
         override val cookieJar = CookieJar.NO_COOKIES
         override val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            val reject = rejectFirst && requests.size == 1
+            if (reject) auth = """{"token":{"access_token":"new"}}"""
+            val status = when {
+                reject -> 401
+                else -> 200
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("OK")
                 .body(body(request).toResponseBody()).build()
         }.build()
         override fun getConfig(source: MangaSource) = SourceConfigMock()

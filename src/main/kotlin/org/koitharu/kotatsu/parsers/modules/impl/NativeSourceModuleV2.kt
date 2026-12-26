@@ -44,6 +44,7 @@ public class NativeSourceModuleV2 : SourceModuleV2 {
             NativeNovelSource.KATNOVELS.name -> KatNovelsRepository(host)
             NativeNovelSource.SCROLLERSPUB.name -> ScrollersPubRepository(host)
             NativeNovelSource.NOVELPING.name -> NovelPingRepository(host)
+            NativeNovelSource.WETRIEDTLS.name -> WeTriedTlsRepository(host)
             NativeNovelSource.CHIKARI_NOVELS.name -> ChikariNovelsRepository(host)
             else -> null
         }
