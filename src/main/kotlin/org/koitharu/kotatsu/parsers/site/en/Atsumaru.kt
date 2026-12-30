@@ -172,12 +172,14 @@ internal class Atsumaru(context: MangaLoaderContext) :
                 // both or none: no filter shows all
                 else -> { /* no isAdult filter */ }
             }
-            filterParts.add("(mbContentRating:=[`Safe`,`Suggestive`,`Erotica`] || mbContentRating:!=*)")
+            // Exclude the explicit rating while retaining titles with no catalogue rating.
+            // The search API rejects the old `!=*` empty-value filter.
+            filterParts.add("mbContentRating:!=`Pornographic`")
 
             val types = filter.types.mapNotNull { ct ->
                 when (ct) {
                     ContentType.MANGA -> "Manga"
-                    ContentType.MANHWA -> "Manwha"
+                    ContentType.MANHWA -> "Manhwa"
                     ContentType.MANHUA -> "Manhua"
                     ContentType.OTHER -> "OEL"
                     else -> null
@@ -242,7 +244,6 @@ internal class Atsumaru(context: MangaLoaderContext) :
                 SortOrder.RELEVANCE -> "chapterCount:desc"
                 else -> "released:desc"
             }
-            addQueryParameter("sort_by", sort)
             addQueryParameter("sort_by", sort)
         }.build()
 

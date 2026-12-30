@@ -92,7 +92,7 @@ internal class AtsuMoe(context: MangaLoaderContext) :
         val url = "${apiUrl}home2/$path".toHttpUrl().newBuilder()
             .addQueryParameter("offset", ((page - 1) * pageSize).toString())
             .addQueryParameter("limit", pageSize.toString())
-            .addQueryParameter("types", "Manga,Manwha,Manhua,OEL")
+            .addQueryParameter("types", "Manga,Manhwa,Manhua,OEL")
             .addQueryParameter("mediums", "Comic")
         if (timeframe != null) {
             url.addQueryParameter("timeframe", timeframe)
@@ -161,7 +161,7 @@ internal class AtsuMoe(context: MangaLoaderContext) :
         val types = filter.types.flatMap { type ->
             when (type) {
                 ContentType.MANGA -> listOf("Manga")
-                ContentType.MANHWA -> listOf("Manwha")
+                ContentType.MANHWA -> listOf("Manhwa")
                 ContentType.MANHUA -> listOf("Manhua")
                 ContentType.OTHER -> listOf("OEL", "Other")
                 else -> emptyList()
