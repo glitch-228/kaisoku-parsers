@@ -182,11 +182,10 @@ internal class RedoStablePortsTest {
     }
 
     @Test
-    fun `Komiku genres skip empty entries and keep the larger duplicate`() = runTest {
+    fun `Komiku genres use current canonical keys and retain saved genre slugs`() = runTest {
         val parser = Komiku(Context {
-            """<select name='genre'><option value=''>Genre</option>
-            <option value='action'>Action (4.179)</option><option value='josei'>Josei (120)</option>
-            <option value='josei-2'>Josei (3)</option><option value='empty'>Empty (0)</option><option value='none'>None</option></select>"""
+            """{"filters":{"genres":[{"id":4,"slug":"action","name":"Action"},
+            {"id":35,"slug":"josei","name":"Josei"}]}}"""
         })
         val tags = parser.getFilterOptions().availableTags.associate { it.key to it.title }
         assertEquals(mapOf("action" to "Action", "josei" to "Josei"), tags)
